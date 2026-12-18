@@ -17,7 +17,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const KEY="schachcoach2";
 const DEEP=18; // Tiefe für die Nachrechnung von Fehlern und Patzern
 function load(){try{const r=localStorage.getItem(KEY);if(r)return Object.assign(def(),JSON.parse(r))}catch(e){}return def()}
-function def(){return{user:"",per:5,depth:12,lastSync:0,games:[],queue:[],cards:[],days:{},level:3,seen:{},newDay:15}}
+function def(){return{user:"",per:5,depth:12,lastSync:0,games:[],queue:[],cards:[],days:{},level:3,seen:{},newDay:15,sound:true,bIdx:0}}
 const S=load();
 function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){if(S.games.length>50){S.games.splice(0,20);save()}}}
 function day(){const t=today();return S.days[t]||(S.days[t]={g:0,r:0,rev:0})}
@@ -39,14 +39,48 @@ const E=new Engine();
 function drawBoard(id,g,orient,o){const el=$("#"+id);el.innerHTML="";const F="abcdefgh";let kchk=null;
  if(g.in_check())for(let r=1;r<=8;r++)for(const f of F){const p=g.get(f+r);if(p&&p.type==="k"&&p.color===g.turn())kchk=f+r}
  for(let r=0;r<8;r++)for(let c=0;c<8;c++){const sq=orient==="w"?F[c]+(8-r):F[7-c]+(r+1);const d=document.createElement("div");
-  d.className="sq "+((F.indexOf(sq[0])+ +sq[1])%2?"l":"d");
-  if(o.last&&(o.last.from===sq||o.last.to===sq))d.classList.add("last");if(o.sel===sq)d.classList.add("sel");if(kchk===sq)d.classList.add("chk");
+  d.className="sq "+((F.indexOf(sq[0])+ +sq[1])%2?"l":"d");d.dataset.sq=sq;
+  if(o.last&&(o.last.from===sq||o.last.to===sq))d.classList.add("last");if(o.sel===sq)d.classList.add("sel");if(kchk===sq)d.classList.add("chk");if(o.hl===sq)d.classList.add("hint");
   const p=g.get(sq);if(o.tg&&o.tg.includes(sq)){d.classList.add("tgt");if(p)d.classList.add("cap")}
   if(p){const s=document.createElement("span");s.className="pc "+p.color;s.textContent=PCH[p.type]+"\uFE0E";d.appendChild(s)}
   if(c===0){const e=document.createElement("span");e.className="coord r";e.textContent=sq[1];d.appendChild(e)}
   if(r===7){const e=document.createElement("span");e.className="coord f";e.textContent=sq[0];d.appendChild(e)}
-  if(o.onClick)d.onclick=()=>o.onClick(sq);el.appendChild(d)}
+  el.appendChild(d)}
+ el._o=o;el._or=orient;el.classList.toggle("live",!!o.onClick);if(!el._dnd)dnd(el);
+ // Neuer Zug vorwärts: Figur gleiten lassen und Ton abspielen
+ const fen=g.fen(),prev=el._fen,key=o.last?o.last.from+o.last.to+"|"+fen.split(" ")[0]:"";
+ if(o.last&&prev&&el.dataset.anim!==key){const pg=new Chess(prev),a=pg.get(o.last.from),b=g.get(o.last.to);
+  if(a&&b&&a.color===b.color&&!g.get(o.last.from)){const cnt=f=>(f.split(" ")[0].match(/[a-z]/gi)||[]).length;
+   if(o.snd!==false&&el.offsetParent!==null)snd(g.in_check()?"check":cnt(fen)<cnt(prev)?"cap":"move");
+   const sz=el.clientWidth/8,[fx,fy]=sqXY(o.last.from,orient),[tx,ty]=sqXY(o.last.to,orient),d=el.querySelector(`[data-sq="${o.last.to}"]`),pc=d&&d.querySelector(".pc");
+   if(el._noanim)el._noanim=false;else if(pc&&sz){d.classList.add("anim");pc.style.setProperty("--dx",(fx-tx)*sz+"px");pc.style.setProperty("--dy",(fy-ty)*sz+"px");pc.classList.add("mv");pc.addEventListener("animationend",()=>d.classList.remove("anim"),{once:true})}}}
+ el._fen=fen;el.dataset.anim=key;
  drawArrows(id.replace("board","arrows"),orient,o.arrows||[])}
+// Tippen oder Ziehen: beides endet in o.onClick(von) und o.onClick(nach)
+function dnd(el){el._dnd=1;let D=null;
+ el.addEventListener("pointerdown",e=>{const o=el._o;if(!o||!o.onClick)return;const s=e.target.closest(".sq");if(!s)return;el._noanim=false;
+  D={sq:s.dataset.sq,s,pc:s.querySelector(".pc"),x:e.clientX,y:e.clientY,mv:false};if(D.pc)try{el.setPointerCapture(e.pointerId)}catch(_){}});
+ el.addEventListener("pointermove",e=>{if(!D||!D.pc)return;const dx=e.clientX-D.x,dy=e.clientY-D.y;if(!D.mv&&Math.hypot(dx,dy)<8)return;
+  D.mv=true;D.s.classList.add("dragging");D.pc.classList.add("drag");D.pc.style.transform=`translate(${dx}px,${dy}px) scale(1.25)`});
+ el.addEventListener("pointerup",e=>{if(!D)return;const d=D;D=null;const o=el._o;if(!o||!o.onClick)return;if(!d.mv){o.onClick(d.sq);return}
+  d.pc.style.transform="";d.s.classList.remove("dragging");d.pc.classList.remove("drag");
+  const r=el.getBoundingClientRect(),c=Math.floor((e.clientX-r.left)/(r.width/8)),w=Math.floor((e.clientY-r.top)/(r.height/8));if(c<0||c>7||w<0||w>7)return;
+  const F="abcdefgh",to=el._or==="w"?F[c]+(8-w):F[7-c]+(w+1);if(to===d.sq)return;
+  if(o.sel!==d.sq)o.onClick(d.sq);el._noanim=true;if(el._o.onClick)el._o.onClick(to)});
+ el.addEventListener("pointercancel",()=>{if(D&&D.pc){D.pc.style.transform="";D.s.classList.remove("dragging");D.pc.classList.remove("drag")}D=null})}
+// Töne (WebAudio, ohne Dateien)
+let AC=null;
+function tone(f,t0,dur,type,vol,f2){const o=AC.createOscillator(),g=AC.createGain();o.type=type;o.frequency.setValueAtTime(f,t0);if(f2)o.frequency.exponentialRampToValueAtTime(f2,t0+dur);
+ g.gain.setValueAtTime(vol,t0);g.gain.exponentialRampToValueAtTime(.001,t0+dur);o.connect(g).connect(AC.destination);o.start(t0);o.stop(t0+dur+.02)}
+function snd(k){if(!S.sound)return;try{AC=AC||new(window.AudioContext||window.webkitAudioContext)();if(AC.state==="suspended")AC.resume();const t=AC.currentTime;
+ if(k==="move")tone(240,t,.09,"sine",.35,90);else if(k==="cap"){tone(260,t,.08,"sine",.4,90);tone(200,t+.06,.1,"sine",.35,70)}
+ else if(k==="check")tone(520,t,.15,"triangle",.25,480);else if(k==="ok"){tone(660,t,.12,"triangle",.2);tone(990,t+.1,.2,"triangle",.2)}
+ else if(k==="bad")tone(200,t,.25,"triangle",.22,150);else if(k==="win")[523,659,784,1047].forEach((f,i)=>tone(f,t+i*.11,.22,"triangle",.18))}catch(e){}}
+document.addEventListener("pointerdown",()=>{if(S.sound&&!AC)try{AC=new(window.AudioContext||window.webkitAudioContext)()}catch(e){}if(AC&&AC.state==="suspended")AC.resume()},{passive:true});
+function flash(id,cls){const el=$("#"+id);el.classList.remove("flash-good","flash-bad");void el.offsetWidth;el.classList.add(cls);setTimeout(()=>el.classList.remove(cls),900)}
+// Ist ein Zug (fast) so gut wie der beste? Für Puzzles und «Selbst versuchen»
+async function moveOk(fen,m,bestUci,wb){if(bestUci&&bestUci.slice(0,4)===m.from+m.to)return true;const g=new Chess(fen);g.move({from:m.from,to:m.to,promotion:m.promotion||"q"});
+ if(g.in_checkmate())return true;if(g.game_over())return 50>=wb-4;const ev=await E.eval(g.fen(),{depth:12,prio:true});return 100-winOf(g.fen(),ev)>=wb-4}
 function sqXY(sq,orient){const f="abcdefgh".indexOf(sq[0]),r=+sq[1];return orient==="w"?[f+.5,8-r+.5]:[7-f+.5,r-.5]}
 function drawArrows(id,orient,arr){const svg=$("#"+id);if(!svg)return;svg.innerHTML=arr.map(a=>{const[x1,y1]=sqXY(a.from,orient),[x2,y2]=sqXY(a.to,orient);
  const dx=x2-x1,dy=y2-y1,L=Math.hypot(dx,dy),ux=dx/L,uy=dy/L,ex=x2-ux*.32,ey=y2-uy*.32;
@@ -58,11 +92,11 @@ function uciArrow(uci,c){return uci&&uci.length>=4?{from:uci.slice(0,2),to:uci.s
 // ---------- UI-Rahmen ----------
 function banner(t){const b=$("#banner");b.textContent=t||"";b.classList.toggle("on",!!t)}
 let VIEW="today";
-function show(v){VIEW=v;if(v!=="puz")AHEAD=false;document.querySelectorAll("nav.tabs button").forEach(b=>b.setAttribute("aria-selected",b.dataset.v===v));
+function show(v){VIEW=v;if(v!=="puz")ZM="due";document.querySelectorAll("nav.tabs button").forEach(b=>b.setAttribute("aria-selected",b.dataset.v===v));
  document.querySelectorAll(".view").forEach(x=>x.classList.toggle("on",x.id==="v-"+v));
  if(v==="today")renderDash();if(v==="review")renderReview();if(v==="puz"&&(!Z.c||Z.done))nextCard();if(v==="set")renderSet();if(v==="play")renderPlay()}
 document.querySelectorAll("nav.tabs button").forEach(b=>b.onclick=()=>show(b.dataset.v));
-function syncLabel(){const t=S.lastSync?new Date(S.lastSync):null;$("#sync").textContent=S.user?(S.user+(t?" · Sync "+t.toLocaleTimeString("de-CH",{hour:"2-digit",minute:"2-digit"}):"")):"Kein Chess.com-Konto"}
+function syncLabel(){const t=S.lastSync?new Date(S.lastSync):null;$("#sync").textContent=S.user?(S.user+(t?" · Sync "+t.toLocaleTimeString("de-CH",{hour:"2-digit",minute:"2-digit"}):"")):""}
 
 // ---------- Chess.com ----------
 async function getJSON(url){let last="";for(let i=0;i<4;i++){try{const r=await fetch(url,{cache:"no-store"});
@@ -105,7 +139,6 @@ function dueCards(){const t=today(),due=S.cards.filter(c=>c.due<=t);const nw=due
 // Vorausüben: alles noch nicht Fällige, heute nicht schon Geübte, früheste zuerst
 function aheadCards(){const d=new Set(dueCards()),t=today();return S.cards.filter(c=>!d.has(c)&&c.last!==t).sort(byDue)}
 const fmtD=s=>s.split("-").reverse().join(".");
-let AHEAD=false;
 function exportText(){const g=S.games,rec=g.slice(-20),w=weaknesses(g),p=phaseAcc(g),o=openingStats(g);
  const W=rec.filter(x=>x.res===1).length,D=rec.filter(x=>x.res===.5).length,L=rec.filter(x=>x.res===0).length,acc=rec.filter(x=>x.acc!=null);
  const elo=[...g].reverse().find(x=>x.src==="chesscom");const myElo=elo?(elo.me==="w"?elo.wElo:elo.bElo):null;
@@ -196,7 +229,7 @@ function simStart(vars,i,auto){clearInterval(SIM.t);const v=vars[i],c=new Chess(
  if(auto)SIM.t=setInterval(()=>{if($("#sheet").hidden)return clearInterval(SIM.t);if(SIM.k<SIM.mv.length)SIM.k++;else if(++SIM.pause>2){SIM.k=0;SIM.pause=0}simDraw()},1100)}
 function simDraw(){const s=SIM,v=s.vars[s.i],k=s.k,nx=s.mv[k];
  const arrows=k===0&&v.arrows?v.arrows:nx&&!s.auto?[{from:nx.from,to:nx.to,c:v.color||GREEN}]:[];
- drawBoard("sboard",new Chess(s.fens[k]),v.orient||"w",{last:k>0?{from:s.mv[k-1].from,to:s.mv[k-1].to}:null,arrows:arrows.filter(Boolean)});
+ drawBoard("sboard",new Chess(s.fens[k]),v.orient||"w",{snd:false,last:k>0?{from:s.mv[k-1].from,to:s.mv[k-1].to}:null,arrows:arrows.filter(Boolean)});
  const st=v.fen.split(" ");let num=+st[5]||1,w=st[1]==="w";
  $("#sseq").innerHTML=s.mv.map((m,i)=>{const lbl=w?`${num}. ${m.san}`:i===0?`${num}… ${m.san}`:m.san;if(!w)num++;w=!w;return`<span class="${i<k?"done":i===k&&!s.auto?"nx":""}">${lbl}</span>`}).join("");
  $("#snote").textContent=v.note||""}
@@ -210,7 +243,7 @@ function openExample(g,ply,m){const F=fensC(g),fen=F.f[ply],played=F.mv[ply],bes
  if(better){const bl=g.pv&&g.pv[ply]?sanList(g.pv[ply]):[bestS];vars.push({label:"Besser",fen,sans:bl.slice(0,6),color:GREEN,orient:g.me,note:"Grün: die stärkere Fortsetzung laut Engine."})}
  const opp=g.me==="w"?g.black:g.white;
  openSheet(m,`<p class="muted" style="margin:0">Partie gegen ${esc(opp)}${g.date?" · "+fmtD(g.date):""} · ${plyLbl(g,ply)}</p>${simHTML(vars,false)}<div class="row"><button class="btn" id="sreview">In Review öffnen</button></div>`);
- simWire(vars,false);$("#sreview").onclick=()=>{closeSheet();R.id=g.id;R.ply=ply;R.v=null;show("review")}}
+ simWire(vars,false);$("#sreview").onclick=()=>{closeSheet();R.id=g.id;R.ply=ply;R.v=null;R.t=null;show("review")}}
 function openAccInfo(){openSheet("Wie wird das bewertet?",`<div class="doc">
  <p>Stockfish schaut sich jeden deiner Züge an und vergleicht ihn mit dem besten Zug.</p>
  <p>Spielst du den besten Zug oder einen fast gleich guten, ist das ein <b>guter Zug</b>. Wird deine Stellung durch deinen Zug schlechter, zählt das als <b>Ungenauigkeit</b>, <b>Fehler</b> oder bei einem grossen Verlust als <b>Patzer</b>.</p>
@@ -237,17 +270,24 @@ function openOpMistakes(fam,col){const gs=S.games.filter(g=>g.family===fam&&g.me
  const top=Object.entries(mc).sort((a,b)=>b[1]-a[1]).slice(0,3).map(([k,v])=>`${k} ×${v}`).join(", ");
  openSheet(`Deine Fehler: ${(OPENINGS[fam]||{}).n||fam}`,`<p class="muted" style="margin:0">Mit ${col==="w"?"Weiss":"Schwarz"} · ${gs.length} ${gs.length===1?"Partie":"Partien"}</p>
   <div class="fb" style="margin:12px 0">${tot} Fehler und Patzer, davon ${early} in den ersten 10 Zügen.${top?`\nHäufigste Fehlerbilder: ${top}`:""}</div>${rows}`);
- document.querySelectorAll("#shbody .mi").forEach(b=>b.onclick=()=>{closeSheet();R.id=decodeURIComponent(b.dataset.g);R.ply=+b.dataset.k;R.v=null;show("review")})}
+ document.querySelectorAll("#shbody .mi").forEach(b=>b.onclick=()=>{closeSheet();R.id=decodeURIComponent(b.dataset.g);R.ply=+b.dataset.k;R.v=null;R.t=null;show("review")})}
 const WOPEN=new Set();
 // Nächster Trainingsschritt: Review der neuesten Partie, dann Puzzles, dann spielen
 function trainStep(){const G=S.games,newest=G[G.length-1];
- if(newest&&!S.seen[newest.id])return{t:"Neueste Partie ansehen",go:()=>{R.id=newest.id;R.ply=null;R.v=null;show("review")}};
+ if(newest&&!S.seen[newest.id])return{t:"Neueste Partie ansehen",go:()=>{R.id=newest.id;R.ply=null;R.v=null;R.t=null;show("review")}};
  if(dueCards().length)return{t:"Puzzles lösen",go:()=>show("puz")};
  return{t:"Eine Partie spielen",go:()=>show("play")}}
-function renderDash(){const d=day(),due=dueCards().length,G=S.games,p=phaseAcc(G),o=openingStats(G),rec=G.slice(-20),recA=rec.filter(g=>g.acc!=null);
+function renderWelcome(){$("#dash").innerHTML=`<section class="hero welcome"><h3>Willkommen</h3>
+ <p>Der Schach-Coach schaut sich deine Partien an, erklärt dir in einfachen Worten, wo es schiefging, und macht aus deinen Fehlern persönliche Puzzles.</p>
+ <button class="btn pri wide" id="wcon">Chess.com verbinden<span>Deine Partien automatisch auswerten</span></button>
+ <button class="btn wide" id="wplay">Gegen Stockfish spielen<span>Ohne Konto, mit Trainer</span></button>
+ <button class="btn wide" id="wbasic">Matt in 1 üben<span>${BASIC.length} Grundlagen-Puzzles zum Einstieg</span></button></section>
+ <section><h2>So funktioniert es</h2><ol class="how"><li><b>Spielen</b><span>auf Chess.com oder hier gegen Stockfish</span></li><li><b>Verstehen</b><span>jede Partie wird automatisch ausgewertet</span></li><li><b>Üben</b><span>deine Fehler kommen als Puzzles zurück, bis sie sitzen</span></li></ol></section>`;
+ $("#wcon").onclick=()=>{show("set");setTimeout(()=>$("#suser").focus(),50)};$("#wplay").onclick=()=>show("play");$("#wbasic").onclick=()=>{ZM="basic";show("puz")}}
+function renderDash(){if(!S.user&&!S.games.length&&!S.queue.length)return renderWelcome();const d=day(),due=dueCards().length,G=S.games,p=phaseAcc(G),o=openingStats(G),rec=G.slice(-20),recA=rec.filter(g=>g.acc!=null);
  const newest=G[G.length-1];
- const steps=[[newest?`Neueste Partie ansehen`:"Chess.com-Konto im Setup verbinden",!!newest&&!!S.seen[newest.id],newest?()=>{R.id=newest.id;R.ply=null;R.v=null;show("review")}:()=>show("set")],
-  [due?`${Math.min(due,5)} Puzzles aus deinen Fehlern`:"Puzzles erledigt",due===0,()=>show("puz")],["Eine Partie spielen",d.g>0||G.some(g=>g.date===today()),()=>show("play")]];
+ const steps=[[newest?`Neueste Partie ansehen`:"Chess.com-Konto im Setup verbinden",!!newest&&!!S.seen[newest.id],newest?()=>{R.id=newest.id;R.ply=null;R.v=null;R.t=null;show("review")}:()=>show("set")],
+  S.cards.length?[due?`${due} ${due===1?"Puzzle":"Puzzles"} aus deinen Fehlern`:"Puzzles erledigt",due===0,()=>show("puz")]:["Matt in 1 üben",d.r>0,()=>{ZM="basic";show("puz")}],["Eine Partie spielen",d.g>0||G.some(g=>g.date===today()),()=>show("play")]];
  const allDone=steps.every(s=>s[1]),nx=trainStep();
  // Fortschritt in Worten: Schnitt der letzten 5 gegen die 5 davor
  const avg=a=>a.length?Math.round(mean(a.map(g=>g.acc))):null,last5=avg(recA.slice(-5)),prev5=avg(recA.slice(-10,-5));
@@ -272,7 +312,7 @@ function renderDash(){const d=day(),due=dueCards().length,G=S.games,p=phaseAcc(G
  $("#dash").innerHTML=`
  <section class="hero"><div class="stats"><div><div class="big">${streak()}</div><div class="muted">Tage in Folge</div></div><div><div class="big">${due}</div><div class="muted">Puzzles offen</div></div></div>
   ${S.user||G.length?`<button class="btn pri wide" id="dtrain">${allDone?"Weiter trainieren":"Heute trainieren"}<span>${nx.t}</span></button>`:'<button class="btn pri wide" id="dset">Chess.com verbinden<span>Benutzername eintragen</span></button>'}
-  <ul class="checks">${steps.map(([t,ok],i)=>`<li class="${ok?"ok":""}" data-i="${i}"><span class="cbox">${ok?IC.check:""}</span><span>${t}</span>${IC.chev}</li>`).join("")}</ul>
+  ${allDone?'<div class="goal">Tagesziel erreicht. Morgen geht es weiter.</div>':""}<ul class="checks">${steps.map(([t,ok],i)=>`<li class="${ok?"ok":""}" data-i="${i}"><span class="cbox">${ok?IC.check:""}</span><span>${t}</span>${IC.chev}</li>`).join("")}</ul>
   ${S.user?'<div class="row" style="margin-top:8px"><button class="btn" id="dsync">Partien synchronisieren</button></div>':""}</section>
  <section><div class="sh"><h2>Dein Fortschritt</h2><button class="infob" id="dacc" aria-label="Wie wird das bewertet?">${IC.info}</button></div>
   ${recA.length?`<div class="sum"><p>Deine letzten Partien im Schnitt</p><div class="sumw">${accTag(avg(recA.slice(-10)))}</div></div>${trend?`<p style="margin:0 0 8px;font-size:15px">${trend}</p>`:""}${spark}${phases?`<h2 style="margin-top:14px">Nach Spielphase</h2>${phases}`:""}`:'<p class="muted">Erscheint nach der ersten analysierten Partie.</p>'}</section>
@@ -287,7 +327,7 @@ function renderDash(){const d=day(),due=dueCards().length,G=S.games,p=phaseAcc(G
  document.querySelectorAll("#dash .om").forEach(b=>b.onclick=()=>openOpMistakes(b.dataset.op,b.dataset.c))}
 
 // ---------- Review ----------
-let R={id:null,ply:0,v:null,pgn:false,f:{c:null,r:null,t:null}};
+let R={id:null,ply:0,v:null,t:null,rev:{},pgn:false,f:{c:null,r:null,t:null}};
 function curGame(){return S.games.find(g=>g.id===R.id)}
 function fensOf(g){const b=new Chess(g.start),f=[b.fen()],mv=[];for(const s of g.sans){const m=b.move(s,{sloppy:true});mv.push(m);f.push(b.fen())}return{f,mv}}
 let RC=null;
@@ -305,14 +345,15 @@ function renderList(){const all=[...S.games].reverse(),list=all.filter(gFilter),
   const meta=[`<i class="pcol ${g.me}"></i>${g.me==="w"?"Weiss":"Schwarz"}`,tcLabel(g),g.date?fmtD(g.date).slice(0,6):"",esc(g.opening||"")].filter(Boolean).join(" · ");
   return`<button class="gitem${g.id===R.id?" on":""}" data-id="${encodeURIComponent(g.id)}"><span class="rb ${rs[1]}">${rs[0]}</span><span class="gm"><span class="gn">${esc(opp)}${oe?` <span class="muted">${oe}</span>`:""}</span><span class="gs">${meta}</span></span>${accTag(g.acc)}</button>`}).join("")
   :`<p class="muted" style="padding:12px 16px;margin:0">${all.length?"Keine Partie passt zum Filter.":"Noch keine Partien. Chess.com im Setup verbinden oder eine Partie spielen."}</p>`;
- $("#glist").querySelectorAll(".gitem").forEach(b=>b.onclick=()=>{R.id=decodeURIComponent(b.dataset.id);R.ply=null;R.v=null;renderReview();window.scrollTo({top:0,behavior:"smooth"})})}
+ $("#glist").querySelectorAll(".gitem").forEach(b=>b.onclick=()=>{R.id=decodeURIComponent(b.dataset.id);R.ply=null;R.v=null;R.t=null;renderReview();window.scrollTo({top:0,behavior:"smooth"})})}
 // Variante (max. 6 Halbzüge) zum Durchspielen
 const sanList=t=>t?t.split(" ").filter(x=>x&&!/^\d+[.…]/.test(x)):[];
 function startVar(fen,line,kind,after){const c=new Chess(fen),fens=[fen],mv=[];for(const x of sanList(line).slice(0,6)){const m=c.move(x,{sloppy:true});if(!m)break;mv.push(m);fens.push(c.fen())}
  if(mv.length){R.v={fens,mv,k:0,kind,after};renderReview()}}
-function step(d){if(R.v)R.v.k=d==="first"?0:d==="last"?1e9:R.v.k+d;else R.ply=d==="first"?0:d==="last"?1e9:R.ply+d;renderReview()}
+function step(d){R.t=null;if(R.v)R.v.k=d==="first"?0:d==="last"?1e9:R.v.k+d;else R.ply=d==="first"?0:d==="last"?1e9:R.ply+d;renderReview()}
 function renderReview(){renderList();
- const list=[...S.games].reverse();const g=curGame();if(!g){if(list[0]&&R.id===null){R.id=list[0].id;R.ply=null;return renderReview()}drawBoard("rboard",new Chess(),"w",{});return}
+ const list=[...S.games].reverse();const g=curGame();if(!g){if(list[0]&&(R.id===null||!S.queue.some(q=>q.id===R.id))){R.id=list[0].id;R.ply=null;return renderReview()}drawBoard("rboard",new Chess(),"w",{});
+  if(R.id&&S.queue.some(q=>q.id===R.id)){$("#rtitle").textContent="Partie wird analysiert";$("#rinfo").className="fb";$("#rinfo").textContent="Stockfish schaut sich gerade jeden Zug an. Das dauert etwa eine Minute – die Auswertung erscheint dann automatisch hier."}return}
  if(!S.seen[g.id]){S.seen[g.id]=1;day().rev++;save()}
  if(!RC||RC.id!==g.id)RC=Object.assign({id:g.id},fensOf(g));
  if(R.ply==null){const i=g.cls.findIndex((c,k)=>c>=2&&RC.mv[k].color===g.me);R.ply=i>=0?i:0}
@@ -320,10 +361,10 @@ function renderReview(){renderList();
  $("#rtitle").textContent=`${g.white}${g.wElo?" ("+g.wElo+")":""} – ${g.black}${g.bElo?" ("+g.bElo+")":""}`;
  const mist=[];g.cls.forEach((c,k)=>{if(c>=2&&RC.mv[k].color===g.me)mist.push(k)});
  $("#rmist").innerHTML=mist.length?mist.map(k=>`<button data-k="${k}"${k===p&&!R.v?' class="on"':""}>${Math.floor(k/2)+1}${k%2?"…":"."} ${RC.mv[k].san}${MARK[g.cls[k]]}</button>`).join(""):'<p class="muted">Keine Fehler oder Patzer – stark.</p>';
- $("#rmist").querySelectorAll("button").forEach(b=>b.onclick=()=>{R.ply=+b.dataset.k;R.v=null;renderReview()});
+ $("#rmist").querySelectorAll("button").forEach(b=>b.onclick=()=>{R.ply=+b.dataset.k;R.v=null;R.t=null;renderReview()});
  $("#rpgn").textContent=R.pgn?"PGN ausblenden":"PGN";$("#rmoves").hidden=!R.pgn;
  if(R.pgn){let mh="";for(let i=0;i<RC.mv.length;i+=2){mh+=`<b>${i/2+1}.</b>`;for(const k of[i,i+1])mh+=RC.mv[k]?`<span data-k="${k+1}" class="c${g.cls[k]} ${p===k+1&&!R.v?"cur":""}">${RC.mv[k].san}${MARK[g.cls[k]]}</span>`:"<span></span>"}
-  $("#rmoves").innerHTML=mh;$("#rmoves").querySelectorAll("span[data-k]").forEach(x=>x.onclick=()=>{R.ply=+x.dataset.k;R.v=null;renderReview()});
+  $("#rmoves").innerHTML=mh;$("#rmoves").querySelectorAll("span[data-k]").forEach(x=>x.onclick=()=>{R.ply=+x.dataset.k;R.v=null;R.t=null;renderReview()});
   const cur=$("#rmoves .cur"),box=$("#rmoves");if(cur)box.scrollTop=Math.max(0,cur.offsetTop-box.offsetTop-60)}
  drawGraph(g,p);
  if(R.v){const v=R.v;v.k=Math.max(0,Math.min(v.mv.length,v.k));const k=v.k,nx=v.mv[k];
@@ -331,8 +372,16 @@ function renderReview(){renderList();
   $("#rply").textContent=`Variante · Zug ${k} von ${v.mv.length}`;
   $("#rinfo").className="fb "+(v.kind==="best"?"good":"bad");
   $("#rinfo").innerHTML=`<b>${v.kind==="best"?"Beste Fortsetzung":"Was nach "+esc(v.after)+" droht"}</b><div class="seq">${v.mv.map((m,i)=>`<span class="${i<k?"done":i===k?"nx":""}">${m.san}</span>`).join("")}</div><span class="muted">${k<v.mv.length?"Mit dem Pfeil nach rechts den nächsten Zug ausführen.":"Ende der Variante."}</span><div class="row"><button class="btn" id="rvback">Zurück zur Partie</button></div>`;
-  $("#rvback").onclick=()=>{R.v=null;renderReview()};return}
- const arrows=[];if(nextMv){arrows.push({from:nextMv.from,to:nextMv.to,c:GREY});if(g.best[p]&&g.best[p].slice(0,4)!==nextMv.from+nextMv.to)arrows.push(uciArrow(g.best[p],GREEN))}
+  $("#rvback").onclick=()=>{R.v=null;R.t=null;renderReview()};return}
+ if(R.t){const t=R.t,tg=t.sel?t.g.moves({square:t.sel,verbose:true}).map(m=>m.to):null;
+  drawBoard("rboard",t.g,g.me,{sel:t.sel,tg,last:t.last,arrows:t.arrow?[t.arrow]:[],onClick:t.done?null:rSq});
+  $("#rply").textContent="Selbst versuchen";$("#rinfo").className="fb "+t.cls;
+  $("#rinfo").innerHTML=`<b>Selbst versuchen</b>\n${esc(t.msg)}<div class="row">${t.done?"":'<button class="btn" id="rtsol">Lösung zeigen</button>'}<button class="btn" id="rtback">Zurück zur Partie</button></div>`;
+  if($("#rtsol"))$("#rtsol").onclick=()=>{t.done=true;t.cls="bad";t.g=new Chess(t.fen);t.last=null;t.arrow=uciArrow(g.best[t.p],GREEN);t.msg=`Der beste Zug ist ${uciSan(t.fen,g.best[t.p])} (grüner Pfeil).`;renderReview()};
+  $("#rtback").onclick=()=>{R.t=null;renderReview()};return}
+ // Eigener Fehler: Lösung erst nach «Selbst versuchen» oder «Auflösen» zeigen
+ const hide=!!nextMv&&g.cls[p]>=2&&nextMv.color===g.me&&!R.rev[g.id+"#"+p];
+ const arrows=[];if(nextMv){arrows.push({from:nextMv.from,to:nextMv.to,c:hide?RED:GREY});if(!hide&&g.best[p]&&g.best[p].slice(0,4)!==nextMv.from+nextMv.to)arrows.push(uciArrow(g.best[p],GREEN))}
  drawBoard("rboard",new Chess(fen),g.me,{last:p>0?{from:RC.mv[p-1].from,to:RC.mv[p-1].to}:null,arrows:arrows.filter(Boolean)});
  $("#rply").textContent=p===RC.f.length-1?"Endstellung":`Vor ${Math.floor(p/2)+1}${p%2?"…":"."} ${nextMv.san}`;
  const motTxt=Object.entries(g.mot).map(([k,v])=>k+(v>1?" ×"+v:"")).join(", ")||"keine";
@@ -341,11 +390,23 @@ function renderReview(){renderList();
   if(c>0){let bs="";try{const t=new Chess(fen);const bm=t.move({from:g.best[p].slice(0,2),to:g.best[p].slice(2,4),promotion:g.best[p][4]||"q"});bs=bm?bm.san:""}catch(e){}
    info=`<b>${["","Ungenauigkeit","Fehler","Patzer"][c]}: ${nextMv.san}</b>\n${c>=2?mistakeSentence(g,p,RC.f,nextMv):`Etwas besser war ${bs}.`}\n<span class="muted">Stellung: ${standWord(wb)} → ${standWord(wa)}. Grüner Pfeil: ${bs}.</span>`;
    const b1=g.pv&&g.pv[p],b2=g.pv&&g.pv[p+1];
-   if(b1||b2)info+=`<div class="row">${b1?'<button class="btn" id="rvbest">'+IC.play+'Beste Fortsetzung</button>':""}${b2?`<button class="btn" id="rvthreat">${IC.play}Was nach ${nextMv.san} droht</button>`:""}</div>`}
+   if(b1||b2)info+=`<div class="row">${b1?'<button class="btn" id="rvbest">'+IC.play+'Beste Fortsetzung</button>':""}${b2?`<button class="btn" id="rvthreat">${IC.play}Was nach ${nextMv.san} droht</button>`:""}</div>`;
+   if(hide)info=`<b>${["","Ungenauigkeit","Fehler","Patzer"][c]}: ${nextMv.san}</b>\nHier gab es einen deutlich besseren Zug. Findest du ihn?<div class="row"><button class="btn pri" id="rvtry">Selbst versuchen</button><button class="btn" id="rvshow">Auflösen</button></div>`}
   else info+=`\nGrau: gespielter Zug${g.best[p]&&g.best[p].slice(0,4)!==nextMv.from+nextMv.to?", grün: Engine-Zug":""}.`}
  $("#rinfo").className="fb"+(nextMv&&g.cls[p]>=2?" bad":nextMv&&g.cls[p]===1?" warn":"");$("#rinfo").innerHTML=info;
+ if($("#rvtry"))$("#rvtry").onclick=startTry;if($("#rvshow"))$("#rvshow").onclick=()=>{R.rev[g.id+"#"+p]=1;renderReview()};
  if($("#rvbest"))$("#rvbest").onclick=()=>startVar(fen,g.pv[p],"best");
  if($("#rvthreat"))$("#rvthreat").onclick=()=>startVar(RC.f[p+1],g.pv[p+1],"threat",nextMv.san)}
+// «Selbst versuchen»: die eigene Fehlerstellung lösen, zwei Versuche
+function startTry(){const p=R.ply;R.rev[R.id+"#"+p]=1;R.v=null;R.t={p,fen:RC.f[p],g:new Chess(RC.f[p]),sel:null,tries:0,last:null,done:false,arrow:null,cls:"",msg:`Du hast hier ${RC.mv[p].san} gespielt. Finde einen besseren Zug.`};renderReview()}
+function rSq(sq){const t=R.t;if(!t||t.done||t.busy)return;if(t.sel){const m=pickMove(t.g,t.sel,sq);if(m){t.sel=null;rTry(m);return}}
+ const pc=t.g.get(sq);t.sel=pc&&pc.color===t.g.turn()&&t.sel!==sq?sq:null;renderReview()}
+async function rTry(m){const t=R.t,g=curGame();t.busy=true;t.g.move(m);t.last={from:m.from,to:m.to};t.msg="Stockfish prüft …";t.cls="";renderReview();
+ const wb=m.color==="w"?g.W[t.p]:100-g.W[t.p],isBest=!!g.best[t.p]&&g.best[t.p].slice(0,4)===m.from+m.to;
+ const ok=m.san!==RC.mv[t.p].san&&await moveOk(t.fen,m,g.best[t.p],wb);if(R.t!==t)return;
+ if(ok){t.busy=false;t.done=true;t.cls="good";t.msg=`Richtig! ${m.san} ist ${isBest?"der beste Zug":"genauso stark wie der Engine-Zug "+uciSan(t.fen,g.best[t.p])}.`;snd("ok");renderReview();flash("rboard","flash-good");return}
+ if(++t.tries<2){t.cls="warn";t.msg=`${m.san} ist nicht besser. Noch ein Versuch.`;snd("bad");renderReview();await sleep(900);if(R.t!==t)return;t.busy=false;t.g=new Chess(t.fen);t.last=null;renderReview();return}
+ t.busy=false;t.done=true;t.cls="bad";t.msg=`Auch nicht. Der beste Zug ist ${uciSan(t.fen,g.best[t.p])} (grüner Pfeil).`;t.g=new Chess(t.fen);t.last=null;t.arrow=uciArrow(g.best[t.p],GREEN);renderReview()}
 function drawGraph(g,p){const n=g.W.length,x=i=>n>1?i*300/(n-1):0,y=w=>100-w;const pts=g.W.map((w,i)=>x(i)+","+y(w)).join(" ");
  let dots="";g.cls.forEach((c,k)=>{if(c>=2){const mine=RC.mv[k].color===g.me;dots+=`<circle cx="${x(k+1)}" cy="${y(g.W[k+1])}" r="${mine?3.2:2.2}" fill="${c===3?RED:"#d39a4c"}" opacity="${mine?1:.5}"/>`}});
  $("#rgraph").innerHTML=`<polygon points="0,100 ${pts} 300,100" fill="var(--sq-l)"/><line x1="0" x2="300" y1="50" y2="50" stroke="var(--line)"/><polyline points="${pts}" fill="none" stroke="var(--accent)" stroke-width="1.5" vector-effect="non-scaling-stroke"/><line x1="${x(p)}" x2="${x(p)}" y1="0" y2="100" stroke="var(--text)" stroke-width="1" vector-effect="non-scaling-stroke"/>${dots}`}
@@ -353,64 +414,138 @@ $("#rfirst").onclick=()=>step("first");$("#rprev").onclick=()=>step(-1);$("#rnex
 document.addEventListener("keydown",e=>{if(VIEW!=="review"||e.target.tagName==="INPUT"||e.target.tagName==="TEXTAREA")return;if(e.key==="ArrowLeft")step(-1);if(e.key==="ArrowRight")step(1)});
 
 // ---------- Spielen ----------
+const LVN={1:"Einsteiger",2:"Gelegenheitsspieler",3:"Vereinsspieler",4:"Fortgeschritten",5:"Meister"};
+const PRAISE=["Guter Zug.","Stark gespielt.","Sauber.","Genau so.","Gut gesehen."];
 let P=null;
-function renderPlay(){if(!P){drawBoard("pboard",new Chess(),"w",{});return}
- const tg=P.sel?P.g.moves({square:P.sel,verbose:true}).map(m=>m.to):null;
- drawBoard("pboard",P.g,P.me,{last:P.last,sel:P.sel,tg,onClick:pSq,arrows:P.arrow?[P.arrow]:[]});
- const t=P.g.turn()===P.me;$("#pstatus").textContent=P.over?P.overText:P.busy?(t?"Prüfe deinen Zug …":"Stockfish denkt …"):(t?"Du bist am Zug":"Stockfish am Zug");
- const h=P.g.history();let mh="";for(let i=0;i<h.length;i+=2)mh+=`<b>${i/2+1}.</b><span class="c${P.cls[i]||0}">${h[i]}</span><span class="c${P.cls[i+1]||0}">${h[i+1]||""}</span>`;$("#pmoves").innerHTML=mh;$("#pmoves").scrollTop=1e6}
-async function pNew(){let c=$("#pcolor").value;if(c==="r")c=Math.random()<.5?"w":"b";S.level=+$("#plevel").value;save();
- P={g:new Chess(),me:c,lv:S.level,sel:null,busy:false,over:false,last:null,cls:[],pre:null,arrow:null};$("#pfb").className="fb";$("#pfb").textContent=`Stufe ${P.lv}, du spielst ${c==="w"?"Weiss":"Schwarz"}.`;
-renderPlay();if(c==="b")await engMove();else preEval()}
+function material(fen){const n={};for(const c of fen.split(" ")[0])n[c]=(n[c]||0)+1;const full={q:1,r:2,b:2,n:2,p:8};
+ const lost=col=>Object.keys(full).flatMap(k=>Array(Math.max(0,full[k]-(n[col==="w"?k.toUpperCase():k]||0))).fill(k));
+ const val=col=>Object.keys(full).reduce((s,k)=>s+VAL[k]*(n[col==="w"?k.toUpperCase():k]||0),0);return{lostW:lost("w"),lostB:lost("b"),diff:val("w")-val("b")}}
+function matHTML(fen,me){const m=material(fen),opp=me==="w"?"b":"w",d=me==="w"?m.diff:-m.diff,mine=me==="w"?m.lostB:m.lostW,theirs=me==="w"?m.lostW:m.lostB;
+ const gl=(arr,col)=>arr.map(k=>`<span class="pc ${col}">${PCH[k]}\uFE0E</span>`).join("");
+ return`<span><small>Du</small>${gl(mine,opp)}${d>0?`<b>+${d}</b>`:""}</span><span><small>Stockfish</small>${gl(theirs,me)}${d<0?`<b>+${-d}</b>`:""}</span>`}
+function renderPlay(){const running=P&&!P.over;$("#psetup").hidden=running;$("#pctl").hidden=!running;
+ if(!P){drawBoard("pboard",new Chess(),$("#pcolor").value==="b"?"b":"w",{});$("#pmat").innerHTML="";$("#pstatus").textContent="Neue Partie";$("#pmoves").hidden=true;return}
+ const my=P.g.turn()===P.me&&!P.busy&&!P.over&&!P.pause,tg=P.sel?P.g.moves({square:P.sel,verbose:true}).map(m=>m.to):null;
+ drawBoard("pboard",P.g,P.me,{last:P.last,sel:P.sel,tg,onClick:P.over?null:pSq,arrows:P.arrow?[P.arrow]:[]});
+ $("#pstatus").textContent=P.over?P.overText:P.pause?"Zurücknehmen?":P.busy?(P.g.turn()===P.me?"Prüfe deinen Zug …":"Stockfish denkt …"):(P.g.turn()===P.me?"Du bist am Zug":"Stockfish am Zug");
+ $("#pmat").innerHTML=matHTML(P.g.fen(),P.me);$("#phint").disabled=!my;$("#pundo").disabled=P.busy||!P.g.history().length||(P.me==="b"&&P.g.history().length<2);
+ const h=P.g.history();$("#pmoves").hidden=!h.length;let mh="";for(let i=0;i<h.length;i+=2)mh+=`<b>${i/2+1}.</b><span class="c${P.cls[i]||0}">${h[i]}</span><span class="c${P.cls[i+1]||0}">${h[i+1]||""}</span>`;$("#pmoves").innerHTML=mh;$("#pmoves").scrollTop=1e6}
+function pfb(cls,html){$("#pfb").className="fb "+cls;$("#pfb").innerHTML=html}
+async function pNew(){let c=$("#pcolor").value;if(c==="r")c=Math.random()<.5?"w":"b";S.level=+$("#plevel").value;save();closeSheet();
+ P={g:new Chess(),me:c,lv:S.level,sel:null,busy:false,over:false,last:null,cls:[],pre:null,arrow:null,pause:null,hints:0,undos:0};
+ pfb("",`Du spielst ${c==="w"?"Weiss":"Schwarz"} gegen Stockfish (${LVN[P.lv]}). ${$("#pinstant").checked?"Der Trainer sagt dir nach jedem Zug, wie gut er war.":"Viel Spass!"}`);
+ renderPlay();if(c==="b")await engMove();else preEval()}
 async function preEval(){if(!$("#pinstant").checked||!P||P.over)return;const fen=P.g.fen();P.preFen=fen;const ev=await E.eval(fen,{depth:10,prio:true});if(P&&P.preFen===fen)P.pre={fen,ev}}
-function pSq(sq){if(!P||P.busy||P.over||P.g.turn()!==P.me)return;
+function pSq(sq){if(!P||P.busy||P.over||P.pause||P.g.turn()!==P.me)return;
  if(P.sel){const m=pickMove(P.g,P.sel,sq);if(m){P.sel=null;userMove(m);return}}const p=P.g.get(sq);P.sel=p&&p.color===P.me&&P.sel!==sq?sq:null;renderPlay()}
-async function userMove(m){P.busy=true;P.arrow=null;const fenB=P.g.fen();P.g.move(m);P.last={from:m.from,to:m.to};renderPlay();
- if($("#pinstant").checked){let pre=P.pre&&P.pre.fen===fenB?P.pre.ev:await E.eval(fenB,{depth:10,prio:true});const wb=winOf(fenB,pre);
-  let wa;const t=new Chess(P.g.fen());if(t.game_over())wa=t.in_checkmate()?100:50;else{const ev=await E.eval(P.g.fen(),{depth:10,prio:true});wa=100-winOf(P.g.fen(),ev)}
-  const drop=pre.best&&pre.best.slice(0,4)===m.from+m.to?0:Math.max(0,wb-wa);const c=classify(drop);P.cls[P.g.history().length-1]=c;
-  let bs="";try{bs=new Chess(fenB).move({from:pre.best.slice(0,2),to:pre.best.slice(2,4),promotion:pre.best[4]||"q"}).san}catch(e){}
-  $("#pfb").className="fb "+(c>=2?"bad":c===1?"warn":"good");$("#pfb").textContent=c===0?"Guter Zug.":`${["","Ungenau","Fehler","Patzer"][c]}: Deine Stellung ist jetzt ${standWord(wa)} (vorher ${standWord(wb)}). Besser war ${bs}.`;
-  if(c>=1)P.arrow=uciArrow(pre.best,GREEN)}
- P.busy=false;if(pEnd())return;await engMove()}
-function winOf(fen,ev){const stm=fen.split(" ")[1];let w=ev.mate!=null?(ev.mate>0?100:0):winPct(ev.cp);return w}
-async function engMove(){P.busy=true;renderPlay();const lv=LV[P.lv];const ev=await E.eval(P.g.fen(),{depth:lv.depth,skill:lv.skill});
+async function userMove(m){const cur=P;P.busy=true;P.arrow=null;const fenB=P.g.fen();P.g.move(m);P.last={from:m.from,to:m.to};renderPlay();
+ if($("#pinstant").checked){const pre=P.pre&&P.pre.fen===fenB?P.pre.ev:await E.eval(fenB,{depth:10,prio:true});const wb=winOf(fenB,pre);
+  if(P!==cur)return;let wa,why="";const t=new Chess(P.g.fen());if(t.game_over())wa=t.in_checkmate()?100:50;else{const ev=await E.eval(P.g.fen(),{depth:10,prio:true});wa=100-winOf(P.g.fen(),ev);
+   const r=ev.best?uciToMove(P.g.fen(),ev.best):null;why=ev.mate!=null&&ev.mate>0?"Stockfish kann jetzt Matt setzen.":r&&r.captured&&VAL[r.captured]>=3&&VAL[r.captured]>(m.captured?VAL[m.captured]:0)?`Stockfish kann jetzt ${PMINE[r.captured]} schlagen.`:""}
+  if(P!==cur)return;const isBest=pre.best&&pre.best.slice(0,4)===m.from+m.to,drop=isBest?0:Math.max(0,wb-wa),c=classify(drop);P.cls[P.g.history().length-1]=c;const bs=uciSan(fenB,pre.best)||"";
+  if(c===0)pfb("good",isBest?"Bester Zug!":PRAISE[Math.floor(Math.random()*PRAISE.length)]);
+  else if(c===1)pfb("warn",`Etwas ungenau. Besser war ${bs}.`);
+  else if(!t.game_over()){P.pause={fenB,best:pre.best};P.busy=false;snd("bad");
+   pfb("bad",`<b>${c===3?"Patzer":"Fehler"}:</b> ${why?why+" ":""}Deine Stellung ist jetzt ${standWord(wa)} (vorher ${standWord(wb)}).\nMöchtest du den Zug zurücknehmen und einen besseren suchen?<div class="row"><button class="btn pri" id="pretry">Zurücknehmen</button><button class="btn" id="pgo">Weiterspielen</button></div>`);
+   $("#pretry").onclick=()=>{P.g.undo();P.cls.length=P.g.history().length;const lm=P.g.history({verbose:true}).slice(-1)[0];P.last=lm?{from:lm.from,to:lm.to}:null;P.pause=null;P.undos++;
+    pfb("","Findest du einen besseren Zug? Mit «Tipp» zeige ich ihn dir.");renderPlay();preEval()};
+   $("#pgo").onclick=async()=>{P.pause=null;pfb("",`Weiter geht's. Besser wäre ${bs} gewesen.`);await engMove()};renderPlay();return}
+  else pfb("bad",`${c===3?"Patzer":"Fehler"}. Besser war ${bs}.`)}
+ P.busy=false;if(P!==cur)return;if(pEnd())return;await engMove()}
+function winOf(fen,ev){return ev.mate!=null?(ev.mate>0?100:0):winPct(ev.cp)}
+async function engMove(){const cur=P;P.busy=true;renderPlay();const lv=LV[P.lv];const ev=await E.eval(P.g.fen(),{depth:lv.depth,skill:lv.skill});if(P!==cur||P.over)return;
  const m=ev.best&&P.g.move({from:ev.best.slice(0,2),to:ev.best.slice(2,4),promotion:ev.best[4]||"q"});if(m)P.last={from:m.from,to:m.to};P.busy=false;renderPlay();if(!pEnd())preEval()}
-function pEnd(){const g=P.g;if(!g.game_over())return false;let res=.5,t="Remis";if(g.in_checkmate()){res=g.turn()===P.me?0:1;t=res?"Matt – gewonnen!":"Matt – verloren."}finish(res,t);return true}
-function finish(res,t){P.over=true;P.overText=t;const h=P.g.history();const mine=h.filter((_,i)=>(i%2===0)===(P.me==="w")).length;
- if(mine>=5){const id="local-"+Date.now();S.queue.push({id,src:"local",sans:h,me:P.me,res,lv:P.lv,end:Date.now()/1e3,meta:{white:P.me==="w"?"Du":"Stockfish "+P.lv,black:P.me==="b"?"Du":"Stockfish "+P.lv}});save();
-  $("#pfb").className="fb";$("#pfb").textContent=t+" Die Partie wird analysiert und erscheint im Review.";processQueue()}else{$("#pfb").textContent=t+" (unter 5 Zügen – nicht gewertet)."}
- renderPlay()}
-$("#pnew").onclick=pNew;$("#presign").onclick=()=>{if(P&&!P.over)finish(0,"Aufgegeben.")};
+async function pHint(){if(!P||P.busy||P.over||P.pause||P.g.turn()!==P.me)return;const fen=P.g.fen();$("#phint").disabled=true;
+ const ev=P.pre&&P.pre.fen===fen?P.pre.ev:await E.eval(fen,{depth:10,prio:true});if(!P||P.g.fen()!==fen)return;P.hints++;P.arrow=uciArrow(ev.best,GREEN);
+ pfb("",`Tipp: ${uciSan(fen,ev.best)} (grüner Pfeil).`);renderPlay()}
+async function pUndo(){if(!P||P.busy||P.over)return;P.pause=null;P.arrow=null;let n=P.g.turn()===P.me?2:1;while(n-->0&&P.g.history().length)P.g.undo();
+ P.cls.length=P.g.history().length;const lm=P.g.history({verbose:true}).slice(-1)[0];P.last=lm?{from:lm.from,to:lm.to}:null;P.undos++;pfb("","Zug zurückgenommen.");renderPlay();
+ if(P.g.turn()!==P.me)await engMove();else preEval()}
+function pEnd(){const g=P.g;if(!g.game_over())return false;let res=.5,t="Remis.";if(g.in_checkmate()){res=g.turn()===P.me?0:1;t=res?"Schachmatt – du hast gewonnen!":"Schachmatt – Stockfish gewinnt."}
+ else if(g.in_stalemate())t="Patt – Remis.";else if(g.in_threefold_repetition())t="Dreifache Wiederholung – Remis.";else if(g.insufficient_material())t="Zu wenig Material – Remis.";finish(res,t);return true}
+function finish(res,t){P.over=true;P.overText=res===1?"Gewonnen":res===0?"Verloren":"Remis";const h=P.g.history(),mineIdx=h.map((_,i)=>i).filter(i=>(i%2===0)===(P.me==="w"));
+ const mine=mineIdx.map(i=>P.cls[i]||0),err=mine.filter(c=>c>=2).length,inc=mine.filter(c=>c===1).length;let id=null;
+ if(mineIdx.length>=5){id="local-"+Date.now();S.queue.push({id,src:"local",sans:h,me:P.me,res,lv:P.lv,end:Date.now()/1e3,meta:{white:P.me==="w"?"Du":"Stockfish "+P.lv,black:P.me==="b"?"Du":"Stockfish "+P.lv}});save();processQueue()}
+ snd(res===1?"win":res===0?"bad":"move");if(res===1)flash("pboard","flash-good");pfb(res===1?"good":res===0?"bad":"",t);renderPlay();
+ const sum=$("#pinstant").checked?`${err?`${err} Fehler`:"Keine Fehler"}${inc?`, ${inc} ${inc===1?"Ungenauigkeit":"Ungenauigkeiten"}`:""}${P.hints?`, ${P.hints} ${P.hints===1?"Tipp":"Tipps"}`:""}${P.undos?`, ${P.undos}× zurückgenommen`:""}.`:"";
+ setTimeout(()=>{openSheet(res===1?"Gewonnen!":res===0?"Verloren":"Remis",`<p>${t}</p>${sum?`<div class="fb">${sum}</div>`:""}
+  <p class="muted">${id?"Die Partie wird jetzt analysiert. Deine Fehler kommen danach als Puzzles zurück.":"Unter 5 eigenen Zügen wird die Partie nicht ausgewertet."}</p>
+  <div class="row"><button class="btn pri" id="pagain">Nochmal spielen</button>${id?'<button class="btn" id="preview">Analyse ansehen</button>':""}</div>`);
+  $("#pagain").onclick=pNew;if(id)$("#preview").onclick=()=>{closeSheet();R.id=id;R.ply=null;R.v=null;R.t=null;show("review")}},res===1?700:300)}
+$("#pnew").onclick=pNew;$("#phint").onclick=pHint;$("#pundo").onclick=pUndo;
+$("#presign").onclick=()=>{if(P&&!P.over&&confirm("Partie wirklich aufgeben?"))finish(0,"Du hast aufgegeben.")};
+$("#pcolor").onchange=()=>{if(!P)renderPlay()};
 
 // ---------- Puzzles ----------
-let Z={c:null};
-function nextCard(){let d=dueCards(),ahead=false;if(!d.length&&AHEAD){d=aheadCards();ahead=true}
- Z={c:d[0]||null,g:null,done:false,sel:null,arrow:null,last:null};const rest=aheadCards();$("#zahead").hidden=!!Z.c||!rest.length;
- if(!Z.c){$("#zstatus").textContent=S.cards.length?"Heute nichts mehr fällig":"Noch keine Fehlerstellungen";$("#zfb").className="fb";
+// Grundlagen: Matt in 1 (jede Stellung mit genau einer Lösung geprüft)
+const BASIC=[["6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1","Rd8#","Grundreihenmatt: Der König ist hinter seinen eigenen Bauern eingesperrt."],
+ ["r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4","Qxf7#","Schäfermatt: f7 wird nur vom König gedeckt."],
+ ["6rk/6pp/8/6N1/8/8/8/6K1 w - - 0 1","Nf7#","Ersticktes Matt: Der König wird von seinen eigenen Figuren blockiert."],
+ ["rnbqkbnr/pppp1ppp/8/4p3/6P1/5P2/PPPPP2P/RNBQKBNR b KQkq - 0 2","Qh4#","Narrenmatt: Die geschwächte Diagonale zum weissen König ist offen."],
+ ["7k/7p/5N2/8/8/8/8/6RK w - - 0 1","Rg8#","Springer und Turm arbeiten zusammen: Der Springer deckt g8."],
+ ["5rk1/6pp/8/8/8/8/1Q6/B5K1 w - - 0 1","Qxg7#","Dame und Läufer auf der langen Diagonale."],
+ ["3r2k1/5ppp/8/8/8/8/5PPP/6K1 b - - 0 1","Rd1#","Grundreihenmatt – diesmal für Schwarz."],
+ ["1k6/ppp5/8/8/8/8/8/K3R3 w - - 0 1","Re8#","Grundreihenmatt: Die eigenen Bauern versperren den Fluchtweg."],
+ ["7k/R7/8/8/8/8/8/1R4K1 w - - 0 1","Rb8#","Treppenmatt: Ein Turm sperrt die 7. Reihe, der andere setzt matt."],
+ ["6k1/8/8/8/8/3n4/6PP/6RK b - - 0 1","Nf2#","Ersticktes Matt mit dem Springer."],
+ ["rnbqkbnr/ppppp2p/5p2/6p1/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 3","Qh5#","Narrenmatt: Die Diagonale zum schwarzen König ist offen."],
+ ["4k3/4P3/4K3/8/8/8/8/7R w - - 0 1","Rh8#","Der König hilft: Er deckt die Fluchtfelder."],
+ ["6k1/5ppp/8/6N1/8/8/8/3Q2K1 w - - 0 1","Qd8#","Grundreihenmatt mit der Dame."],
+ ["6k1/6p1/6Kp/8/8/8/8/R7 w - - 0 1","Ra8#","Der eigene König nimmt dem Gegner die Felder."],
+ ["2r3k1/5ppp/8/8/8/8/2Q2PPP/6K1 w - - 0 1","Qxc8#","Schlagen und matt setzen: Der Turm war nicht gedeckt."],
+ ["r1bqk2r/pppp1ppp/2n2n2/2b1p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 6 5","Qxf7#","Wieder f7: Dame und Läufer greifen gemeinsam an."]];
+let Z={c:null},ZM="due",ZS=0;
+const oppOf=c=>{const g=S.games.find(x=>x.id===c.gid);return g?(g.me==="w"?g.black:g.white):null};
+function zButtons(){const c=Z.c;$("#zhint").hidden=$("#zsol").hidden=!c||Z.done;$("#znext").hidden=!c;$("#znext").textContent=Z.done?"Weiter":"Überspringen";$("#znext").classList.toggle("pri",!!Z.done);
+ $("#zgame").hidden=!c||!!c.basic||!Z.done;$("#zahead").hidden=!!c||!aheadCards().length;$("#zbasic").hidden=!!c}
+function nextCard(){let d=dueCards(),mode="due";if(!d.length&&ZM==="ahead"){d=aheadCards();mode="ahead"}
+ if(!d.length&&ZM==="basic"){const i=(S.bIdx||0)%BASIC.length,[fen,best,name]=BASIC[i];d=[{fen,best,motif:name,basic:true,wb:100,i}];mode="basic"}
+ Z={c:d[0]||null,g:null,done:false,sel:null,arrow:null,last:null,tries:0,hint:0,hl:null,mode};zButtons();
+ if(!Z.c){$("#zstatus").textContent=S.cards.length?"Für heute alles gelöst":"Noch keine eigenen Puzzles";$("#zprog").textContent=ZS>1?`${ZS} richtig in Folge`:"";$("#zfb").className="fb";
   const t=today(),wait=S.cards.filter(c=>isNew(c)&&c.due<=t).length,fut=S.cards.filter(c=>c.due>t).map(c=>c.due).sort()[0];
-  $("#zfb").textContent=S.cards.length?`${S.cards.length} Stellungen im Stapel.${wait?` ${wait} neue warten (Tageslimit ${S.newDay}).`:""}${fut?` Nächste fällig am ${fmtD(fut)}.`:""}${rest.length?" Mit «Trotzdem üben» kannst du vorausarbeiten.":""}`:"Analysierte Partien liefern Stellungen ab dem Folgetag.";drawBoard("zboard",new Chess(),"w",{});return}
- Z.g=new Chess(Z.c.fen);$("#zstatus").textContent=`Finde den besten Zug für ${Z.g.turn()==="w"?"Weiss":"Schwarz"} · ${ahead?`vorausüben, ${d.length} übrig`:`${d.length} fällig`}`;
- $("#zfb").className="fb";$("#zfb").textContent=`In der Partie gespielt: ${Z.c.played} (${Z.c.motif}).`;zdraw()}
-function zdraw(){if(!Z.g)return;const tg=Z.sel?Z.g.moves({square:Z.sel,verbose:true}).map(m=>m.to):null;drawBoard("zboard",Z.g,new Chess(Z.c.fen).turn(),{sel:Z.sel,tg,last:Z.last,arrows:Z.arrow?[Z.arrow]:[],onClick:zSq})}
+  $("#zfb").textContent=S.cards.length?`Stark! ${wait?`${wait} neue Stellungen warten auf morgen. `:""}${fut?`Die nächste kommt am ${fmtD(fut)}. `:""}Du kannst vorausarbeiten oder Matt in 1 üben.`
+   :"Deine Puzzles entstehen aus Fehlern in deinen eigenen Partien – ab dem Tag nach der Analyse. Bis dahin kannst du Matt in 1 üben.";
+  drawBoard("zboard",new Chess(),"w",{});return}
+ Z.g=new Chess(Z.c.fen);const side=Z.g.turn()==="w"?"Weiss":"Schwarz",opp=Z.c.basic?null:oppOf(Z.c);
+ $("#zstatus").textContent=mode==="basic"?`Matt in 1 · ${side} am Zug`:`${side} am Zug`;
+ $("#zprog").textContent=[mode==="basic"?`Grundlagen ${Z.c.i+1} von ${BASIC.length}`:mode==="ahead"?`Vorausüben · noch ${d.length}`:`Heute noch ${d.length}`,ZS>1?`${ZS} richtig in Folge`:""].filter(Boolean).join(" · ");
+ $("#zfb").className="fb";$("#zfb").textContent=Z.c.basic?"Setze den König mit einem einzigen Zug matt.":`Aus deiner Partie${opp?" gegen "+opp:""}: Hier hast du ${Z.c.played} gespielt. Es gibt einen besseren Zug – findest du ihn?`;zdraw()}
+function zdraw(){if(!Z.g)return;const tg=Z.sel?Z.g.moves({square:Z.sel,verbose:true}).map(m=>m.to):null;
+ drawBoard("zboard",Z.g,new Chess(Z.c.fen).turn(),{sel:Z.sel,tg,last:Z.last,hl:Z.hl,arrows:Z.arrow?[Z.arrow]:[],onClick:Z.done?null:zSq})}
 function zSq(sq){if(!Z.c||Z.done||Z.busy)return;const me=new Chess(Z.c.fen).turn();if(Z.sel){const m=pickMove(Z.g,Z.sel,sq);if(m){Z.sel=null;zTry(m);return}}
  const p=Z.g.get(sq);Z.sel=p&&p.color===me&&Z.sel!==sq?sq:null;zdraw()}
-async function zTry(m){Z.busy=true;Z.g.move(m);Z.last={from:m.from,to:m.to};zdraw();let ok=m.san===Z.c.best;
- if(!ok){$("#zfb").textContent="Stockfish prüft …";const t=new Chess(Z.g.fen());let wa;if(t.game_over())wa=t.in_checkmate()?100:50;else{const ev=await E.eval(Z.g.fen(),{depth:12,prio:true});wa=100-winOf(Z.g.fen(),ev)}ok=wa>=Z.c.wb-4}
- Z.busy=false;grade(ok,m.san)}
-function grade(ok,san){Z.done=true;const c=Z.c;const dd=day();dd.r++;if(isNew(c))dd.nw=(dd.nw||0)+1;c.rev=(c.rev||0)+1;c.last=today();
- if(ok){c.ivl=c.ivl?Math.round(c.ivl*2.6):1;c.due=addDays(c.ivl);$("#zfb").className="fb good";$("#zfb").textContent=`Richtig: ${san}${san!==c.best?" (gleichwertig zu "+c.best+")":""}. Wieder in ${c.ivl} Tag(en).`;
-  if(c.ivl>60){S.cards=S.cards.filter(x=>x!==c);$("#zfb").textContent+=" Gelernt – entfernt."}}
- else{c.ivl=0;c.due=addDays(1);const g=new Chess(c.fen);const m=g.moves({verbose:true}).find(x=>x.san===c.best);Z.g=g;Z.last=null;Z.arrow=m?{from:m.from,to:m.to,c:GREEN}:null;
-  $("#zfb").className="fb bad";$("#zfb").textContent=`${san?san+" reicht nicht.":"Aufgelöst."} Lösung: ${c.best}.${c.line?" Variante: "+c.line+".":""} ${TIP[c.motif]||""}`;zdraw()}save()}
-$("#zsol").onclick=()=>{if(Z.c&&!Z.done&&!Z.busy)grade(false,"")};$("#znext").onclick=nextCard;$("#zahead").onclick=()=>{AHEAD=true;nextCard()};
-$("#zgame").onclick=()=>{if(!Z.c)return;const g=S.games.find(x=>x.id===Z.c.gid);if(!g)return;R.id=g.id;R.ply=Z.c.ply;show("review")};
+async function zTry(m){const z=Z;z.busy=true;z.g.move(m);z.last={from:m.from,to:m.to};z.hl=null;zdraw();let ok=m.san===z.c.best;
+ if(!ok&&z.c.basic)ok=z.g.in_checkmate();else if(!ok){$("#zfb").className="fb";$("#zfb").textContent="Stockfish prüft …";ok=await moveOk(z.c.fen,m,null,z.c.wb)}
+ if(Z!==z)return;
+ if(!ok&&z.tries===0){z.tries++;snd("bad");flash("zboard","flash-bad");$("#zfb").className="fb warn";$("#zfb").textContent=`${m.san} ist es nicht. Versuch es noch einmal${z.hint?"":" – oder nimm einen Tipp"}.`;
+  await sleep(900);if(Z!==z)return;z.g=new Chess(z.c.fen);z.last=null;z.busy=false;zdraw();return}
+ z.busy=false;grade(ok,m.san)}
+function zHint(){if(!Z.c||Z.done||Z.busy)return;const bm=new Chess(Z.c.fen).moves({verbose:true}).find(x=>x.san===Z.c.best);if(!bm)return;Z.hint++;
+ if(Z.hint===1){Z.hl=bm.from;$("#zfb").className="fb";$("#zfb").textContent=`Tipp: Zieh mit der markierten Figur (${PNAME[bm.piece]}).`}
+ else{Z.arrow={from:bm.from,to:bm.to,c:GREEN};$("#zfb").className="fb";$("#zfb").textContent=`Der Zug ist ${bm.san}. Spiel ihn auf dem Brett.`}zdraw()}
+function grade(ok,san){const z=Z,c=z.c,good=ok&&!z.hint&&!z.tries;z.done=true;z.arrow=null;z.hl=null;const dd=day();dd.r++;
+ if(c.basic)S.bIdx=(S.bIdx||0)+1;
+ else{if(isNew(c))dd.nw=(dd.nw||0)+1;c.rev=(c.rev||0)+1;c.last=today();
+  if(good){c.ivl=c.ivl?Math.round(c.ivl*2.6):1;c.due=addDays(c.ivl)}else if(ok){c.ivl=1;c.due=addDays(1)}else{c.ivl=0;c.due=addDays(1)}}
+ let msg;if(good){ZS++;snd("ok");flash("zboard","flash-good");
+  msg=`Richtig! ${san}${san!==c.best?` ist genauso stark wie ${c.best}`:""}. `+(c.basic?c.motif:`${c.ivl>60?"Sitzt – die Stellung ist gelernt und verschwindet aus dem Stapel.":`Kommt in ${c.ivl} ${c.ivl===1?"Tag":"Tagen"} wieder.`}`)+(ZS>1?`\n${ZS} richtig in Folge!`:"");
+  if(!c.basic&&c.ivl>60)S.cards=S.cards.filter(x=>x!==c)}
+ else if(ok){ZS=0;snd("ok");msg=`Gelöst${z.hint?" mit Tipp":" im zweiten Versuch"}. ${c.basic?c.motif:"Die Stellung kommt morgen noch einmal."}`}
+ else{ZS=0;snd("bad");msg=`Die Lösung ist ${c.best}. ${c.basic?c.motif:TIP[c.motif]||""}`}
+ $("#zfb").className="fb "+(good?"good":ok?"":"bad");$("#zfb").textContent=msg;zButtons();save();
+ // Lösung bzw. Fortsetzung am Brett zeigen
+ const show1=async()=>{const g=new Chess(c.fen),bm=g.move(c.best,{sloppy:true});if(!ok&&bm){await sleep(500);if(Z!==z)return;z.g=g;z.last={from:bm.from,to:bm.to};zdraw()}
+  for(const x of sanList(c.line).slice(1,3)){await sleep(800);if(Z!==z)return;const m=z.g.move(x,{sloppy:true});if(!m)break;z.last={from:m.from,to:m.to};zdraw()}};
+ zdraw();show1()}
+$("#zsol").onclick=()=>{if(Z.c&&!Z.done&&!Z.busy)grade(false,"")};$("#zhint").onclick=zHint;$("#znext").onclick=()=>{if(Z.c&&!Z.done){ZS=0;if(Z.c.basic)S.bIdx=(S.bIdx||0)+1}nextCard()};
+$("#zahead").onclick=()=>{ZM="ahead";nextCard()};$("#zbasic").onclick=()=>{ZM="basic";nextCard()};
+$("#zgame").onclick=()=>{if(!Z.c)return;const g=S.games.find(x=>x.id===Z.c.gid);if(!g)return;R.id=g.id;R.ply=Z.c.ply;R.v=null;R.t=null;show("review")};
 
 // ---------- Setup ----------
-function renderSet(){$("#suser").value=S.user;$("#sper").value=S.per;$("#sdepth").value=S.depth;$("#snew").value=S.newDay;
+function renderSet(){$("#suser").value=S.user;$("#sper").value=S.per;$("#sdepth").value=S.depth;$("#snew").value=S.newDay;$("#ssound").checked=S.sound;
  let bytes=0;try{bytes=(localStorage.getItem(KEY)||"").length}catch(e){}$("#sinfo").textContent=`${S.games.length} Partien, ${S.cards.length} Puzzle-Stellungen, ${S.queue.length} in Warteschlange · ${(bytes/1024).toFixed(0)} KB lokal gespeichert`}
 $("#ssave").onclick=()=>{const u=$("#suser").value.trim();if(u!==S.user){S.user=u;S.lastSync=0}S.per=+$("#sper").value;S.depth=+$("#sdepth").value;save();syncLabel();sync(true);show("today")};
-$("#sper").onchange=()=>{S.per=+$("#sper").value;save()};$("#sdepth").onchange=()=>{S.depth=+$("#sdepth").value;save()};$("#snew").onchange=()=>{S.newDay=+$("#snew").value;save()};
+$("#sper").onchange=()=>{S.per=+$("#sper").value;save()};$("#sdepth").onchange=()=>{S.depth=+$("#sdepth").value;save()};$("#snew").onchange=()=>{S.newDay=+$("#snew").value;save()};$("#ssound").onchange=()=>{S.sound=$("#ssound").checked;save();snd("move")};
 $("#spgnadd").onclick=()=>{const pgn=$("#spgn").value.trim();if(!pgn)return;const t=new Chess();if(!t.load_pgn(pgn,{sloppy:true})){banner("PGN nicht lesbar.");return}
  const h=t.header();S.queue.push({id:h.Link||"pgn-"+Date.now(),src:"pgn",pgn,me:$("#spgncol").value,end:Date.now()/1e3});save();$("#spgn").value="";processQueue();show("today")};
 $("#sexp").onclick=async()=>{const t=exportText(),ta=$("#sexpt");ta.value=t;ta.hidden=false;try{await navigator.clipboard.writeText(t);$("#sexp").textContent="Kopiert"}catch(e){ta.select()}};
