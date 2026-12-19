@@ -176,6 +176,46 @@ function lineLoss(fen,line,me){const c=new Chess(fen);let net=0,big=null,seq=[],
  for(const x of sanList(line).slice(0,6)){const m=c.move(x,{sloppy:true});if(!m)break;seq.push(m.san);
   if(m.captured){const v=VAL[m.captured];if(m.color!==me){net+=v;if(!big||v>VAL[big])big=m.captured}else net-=v}if(c.in_checkmate()&&m.color!==me){mate=true;break}}
  return{net,big,mate,seq:seq.join(" ")}}
+// ---------- Warum ist der beste Zug besser? (Regeln statt Zahlen) ----------
+const ART={p:"den Bauern",n:"den Springer",b:"den Läufer",r:"den Turm",q:"die Dame"};
+function asTurn(fen,col){const p=fen.split(" ");p[1]=col;p[3]="-";const g=new Chess();return g.load(p.join(" "))?g:null}
+// Figuren (ab Leichtfigur), die "by" mit Gewinn schlagen kann: ungedeckt oder mehr wert als der Angreifer
+function hanging(fen,by,pawns){const g=asTurn(fen,by);if(!g)return[];const out=[],seen=new Set();
+ for(const m of g.moves({verbose:true})){if(!m.captured||m.captured==="k"||(m.captured==="p"&&!pawns)||seen.has(m.to))continue;
+  g.move(m);const re=g.moves({verbose:true}).some(x=>x.to===m.to);g.undo();
+  if(!re||VAL[m.captured]>VAL[m.piece]){seen.add(m.to);out.push({sq:m.to,p:m.captured,m})}}
+ return out.sort((x,y)=>VAL[y.p]-VAL[x.p])}
+function mateThreat(fen,by){const g=asTurn(fen,by);if(!g||g.in_check())return null;for(const m of g.moves({verbose:true})){g.move(m);const mt=g.in_checkmate();g.undo();if(mt)return m.san}return null}
+// Liegt Feld s auf der Linie zwischen a und b?
+function between(a,b,s){const X=q=>"abcdefgh".indexOf(q[0]),Y=q=>+q[1],dx=Math.sign(X(b)-X(a)),dy=Math.sign(Y(b)-Y(a));
+ if(!(X(a)===X(b)||Y(a)===Y(b)||Math.abs(X(b)-X(a))===Math.abs(Y(b)-Y(a))))return false;for(let x=X(a)+dx,y=Y(a)+dy;x!==X(b)||y!==Y(b);x+=dx,y+=dy)if(x===X(s)&&y===Y(s))return true;return false}
+const DEINN={p:"Dein Bauer",n:"Dein Springer",b:"Dein Läufer",r:"Dein Turm",q:"Deine Dame"};
+const dein=p=>p==="q"?"deine Dame":"dein"+(p==="p"?"en Bauern":p==="n"?"en Springer":p==="b"?"en Läufer":"en Turm");
+// bad: was nach deinem Zug passiert, good: was der beste Zug leistet
+function explainMove(fen,playedSan,bestSan,bestLine,afterLine){const me=fen.split(" ")[1],op=me==="w"?"b":"w",bad=[],good=[];
+ const g0=new Chess(fen),pm=g0.move(playedSan,{sloppy:true}),fenP=pm&&g0.fen();if(pm)g0.undo();const bm=g0.move(bestSan,{sloppy:true}),fenB=bm&&g0.fen();
+ if(!pm||!bm)return{bad,good};
+ // 1. Folge deines Zugs
+ const L=lineLoss(fenP,afterLine,me),first=sanList(afterLine)[0];
+ if(L.mate)bad.push(`Nach ${pm.san} kann der Gegner Matt setzen: ${L.seq}.`);
+ else if(L.net>=1)bad.push(`Nach ${pm.san} verlierst du ${L.net>=9?"die Dame":L.net>=5?"einen Turm":L.net>=3?"eine Figur":L.net===1?"einen Bauern":"zwei Bauern"}: ${L.seq}.`);
+ else if(first){const c=new Chess(fenP),r=c.move(first,{sloppy:true});if(r){const fR=c.fen(),h=hanging(fR,op).find(x=>!hanging(fenP,op).some(y=>y.sq===x.sq)),mt=mateThreat(fR,op);
+  bad.push(mt?`Der Gegner antwortet mit ${r.san} und droht ${mt} mit Matt.`:h?`Der Gegner antwortet mit ${r.san} und greift ${dein(h.p)} auf ${h.sq} an.`:r.captured&&VAL[r.captured]>=3?`Der Gegner antwortet mit ${r.san} und tauscht ab – danach ist seine Stellung angenehmer.`:r.san.includes("+")?`Der Gegner antwortet mit ${r.san} und gibt Schach.`:`Der Gegner antwortet mit ${r.san} und bekommt das bessere Spiel.`)}}
+ // 2. Was drohte vorher – verhindert der beste Zug das?
+ const thr=mateThreat(fen,op);if(thr&&!mateThreat(fenB,op))good.push(`Der Gegner drohte ${thr} mit Matt – ${bm.san} verhindert das.`);
+ const hb=hanging(fenB,op,true);if(!bm.san.includes("+")&&!good.length)for(const h of hanging(fen,op,true)){const safe=h.sq===bm.from?!hb.some(x=>x.sq===bm.to):!hb.some(x=>x.sq===h.sq);
+  if(safe){good.push(`${DEINN[h.p]} auf ${h.sq} war angegriffen – ${bm.san} ${h.sq===bm.from?(h.p==="q"?"bringt sie":"bringt ihn")+" in Sicherheit":between(h.m.from,h.sq,bm.to)?"stellt sich dazwischen":(h.p==="q"?"deckt sie":"deckt ihn")}.`);break}}
+ // 3. Was der beste Zug selbst tut
+ if(bm.flags.includes("k")||bm.flags.includes("q"))good.push(`${bm.san} bringt deinen König in Sicherheit und den Turm ins Spiel.`);
+ else if(bm.captured)good.push(`${bm.san} schlägt ${ART[bm.captured]}${bm.san.includes("+")?" mit Schach":""}.`);
+ else if(bm.san.includes("+"))good.push(`${bm.san} gibt Schach – der Gegner muss zuerst darauf reagieren.`);
+ const nw=hanging(fenB,me).filter(x=>!hanging(fen,me).some(y=>y.sq===x.sq))[0],mt2=mateThreat(fenB,me);
+ if(mt2&&!mateThreat(fen,me))good.push(`${bm.san} droht ${mt2} mit Matt.`);else if(nw)good.push(`${bm.san} greift ${ART[nw.p]} auf ${nw.sq} an.`);
+ const LB=lineLoss(fenB,sanList(bestLine).slice(1).join(" "),op);
+ if(LB.mate)good.push(`Das führt zum Matt: ${bm.san} ${LB.seq}.`);else if(LB.net>=2)good.push(`So gewinnst du Material: ${bm.san} ${LB.seq}.`);
+ const mn=+fen.split(" ")[5]||1;if(!good.length&&"nb".includes(bm.piece)&&bm.from[1]===(me==="w"?"1":"8")&&mn<=15)good.push(`${bm.san} bringt eine weitere Figur ins Spiel.`);
+ if(!good.length&&bestLine)good.push(`Mit ${bm.san} bleibt deine Stellung stabil. Die Engine rechnet weiter: ${sanList(bestLine).slice(0,5).join(" ")}.`);
+ return{bad,good}}
 const resLbl=g=>g.res===1?["S","win"]:g.res===0?["N","loss"]:g.res===.5?["R","draw"]:["–",""];
 function wdl(gs){const w=gs.filter(g=>g.res===1).length,d=gs.filter(g=>g.res===.5).length,l=gs.filter(g=>g.res===0).length;
  return[w&&`${w} ${w===1?"Sieg":"Siege"}`,d&&`${d} Remis`,l&&`${l} ${l===1?"Niederlage":"Niederlagen"}`].filter(Boolean).join(", ")||"noch keine Ergebnisse"}
@@ -388,7 +428,7 @@ function renderReview(){renderList();
  let info=`Deine Partie: ${accTag(g.acc)}  Gegner: ${accTag(g.accOpp)}\nFehlerbilder: ${esc(motTxt)}`;
  if(nextMv){const c=g.cls[p],mover=nextMv.color;const wb=mover==="w"?g.W[p]:100-g.W[p],wa=mover==="w"?g.W[p+1]:100-g.W[p+1];
   if(c>0){let bs="";try{const t=new Chess(fen);const bm=t.move({from:g.best[p].slice(0,2),to:g.best[p].slice(2,4),promotion:g.best[p][4]||"q"});bs=bm?bm.san:""}catch(e){}
-   info=`<b>${["","Ungenauigkeit","Fehler","Patzer"][c]}: ${nextMv.san}</b>\n${c>=2?mistakeSentence(g,p,RC.f,nextMv):`Etwas besser war ${bs}.`}\n<span class="muted">Stellung: ${standWord(wb)} → ${standWord(wa)}. Grüner Pfeil: ${bs}.</span>`;
+   info=`<b>${["","Ungenauigkeit","Fehler","Patzer"][c]}: ${nextMv.san}</b>\n${c>=2?esc(mistakeSentence(g,p,RC.f,nextMv))+(()=>{const ex=explainMove(fen,nextMv.san,bs,g.pv&&g.pv[p],g.pv&&g.pv[p+1]);return ex.good.length?"\n"+ex.good.map(esc).join("\n"):""})():`Etwas besser war ${bs}.`}\n<span class="muted">Stellung: ${standWord(wb)} → ${standWord(wa)}. Grüner Pfeil: ${bs}.</span>`;
    const b1=g.pv&&g.pv[p],b2=g.pv&&g.pv[p+1];
    if(b1||b2)info+=`<div class="row">${b1?'<button class="btn" id="rvbest">'+IC.play+'Beste Fortsetzung</button>':""}${b2?`<button class="btn" id="rvthreat">${IC.play}Was nach ${nextMv.san} droht</button>`:""}</div>`;
    if(hide)info=`<b>${["","Ungenauigkeit","Fehler","Patzer"][c]}: ${nextMv.san}</b>\nHier gab es einen deutlich besseren Zug. Findest du ihn?<div class="row"><button class="btn pri" id="rvtry">Selbst versuchen</button><button class="btn" id="rvshow">Auflösen</button></div>`}
@@ -497,7 +537,7 @@ const BASIC=[["6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1","Rd8#","Grundreihenmatt: D
 let Z={c:null},ZM="due",ZS=0;
 const oppOf=c=>{const g=S.games.find(x=>x.id===c.gid);return g?(g.me==="w"?g.black:g.white):null};
 function zButtons(){const c=Z.c;$("#zhint").hidden=$("#zsol").hidden=!c||Z.done;$("#znext").hidden=!c;$("#znext").textContent=Z.done?"Weiter":"Überspringen";$("#znext").classList.toggle("pri",!!Z.done);
- $("#zgame").hidden=!c||!!c.basic||!Z.done;$("#zahead").hidden=!!c||!aheadCards().length;$("#zbasic").hidden=!!c}
+ $("#zgame").hidden=!c||!!c.basic||!Z.done;$("#zvar").hidden=!c||!!c.basic||!Z.done||!S.games.some(x=>x.id===c.gid);$("#zahead").hidden=!!c||!aheadCards().length;$("#zbasic").hidden=!!c}
 function nextCard(){let d=dueCards(),mode="due";if(!d.length&&ZM==="ahead"){d=aheadCards();mode="ahead"}
  if(!d.length&&ZM==="basic"){const i=(S.bIdx||0)%BASIC.length,[fen,best,name]=BASIC[i];d=[{fen,best,motif:name,basic:true,wb:100,i}];mode="basic"}
  Z={c:d[0]||null,g:null,done:false,sel:null,arrow:null,last:null,tries:0,hint:0,hl:null,mode};zButtons();
@@ -531,14 +571,17 @@ function grade(ok,san){const z=Z,c=z.c,good=ok&&!z.hint&&!z.tries;z.done=true;z.
   msg=`Richtig! ${san}${san!==c.best?` ist genauso stark wie ${c.best}`:""}. `+(c.basic?c.motif:`${c.ivl>60?"Sitzt – die Stellung ist gelernt und verschwindet aus dem Stapel.":`Kommt in ${c.ivl} ${c.ivl===1?"Tag":"Tagen"} wieder.`}`)+(ZS>1?`\n${ZS} richtig in Folge!`:"");
   if(!c.basic&&c.ivl>60)S.cards=S.cards.filter(x=>x!==c)}
  else if(ok){ZS=0;snd("ok");msg=`Gelöst${z.hint?" mit Tipp":" im zweiten Versuch"}. ${c.basic?c.motif:"Die Stellung kommt morgen noch einmal."}`}
- else{ZS=0;snd("bad");msg=`Die Lösung ist ${c.best}. ${c.basic?c.motif:TIP[c.motif]||""}`}
- $("#zfb").className="fb "+(good?"good":ok?"":"bad");$("#zfb").textContent=msg;zButtons();save();
+ else{ZS=0;snd("bad");msg=`Die Lösung ist ${c.best}.`+(c.basic?" "+c.motif:"")}
+ if(!c.basic){const g=S.games.find(x=>x.id===c.gid),ex=explainMove(c.fen,c.played,c.best,c.line,g&&g.pv?g.pv[c.ply+1]:null);
+  msg+=`\n\n<b>Warum?</b>\n${[...ex.bad,...ex.good].map(esc).join("\n")||"Die Engine sieht nach "+esc(c.best)+" die bessere Stellung."}${TIP[c.motif]&&good===false?`\n<span class="muted">Merksatz: ${TIP[c.motif]}</span>`:""}`}
+ $("#zfb").className="fb "+(good?"good":ok?"":"bad");$("#zfb").innerHTML=c.basic?esc(msg):msg;zButtons();save();
  // Lösung bzw. Fortsetzung am Brett zeigen
  const show1=async()=>{const g=new Chess(c.fen),bm=g.move(c.best,{sloppy:true});if(!ok&&bm){await sleep(500);if(Z!==z)return;z.g=g;z.last={from:bm.from,to:bm.to};zdraw()}
   for(const x of sanList(c.line).slice(1,3)){await sleep(800);if(Z!==z)return;const m=z.g.move(x,{sloppy:true});if(!m)break;z.last={from:m.from,to:m.to};zdraw()}};
  zdraw();show1()}
 $("#zsol").onclick=()=>{if(Z.c&&!Z.done&&!Z.busy)grade(false,"")};$("#zhint").onclick=zHint;$("#znext").onclick=()=>{if(Z.c&&!Z.done){ZS=0;if(Z.c.basic)S.bIdx=(S.bIdx||0)+1}nextCard()};
 $("#zahead").onclick=()=>{ZM="ahead";nextCard()};$("#zbasic").onclick=()=>{ZM="basic";nextCard()};
+$("#zvar").onclick=()=>{const c=Z.c,g=c&&S.games.find(x=>x.id===c.gid);if(g)openExample(g,c.ply,"Beide Züge im Vergleich")};
 $("#zgame").onclick=()=>{if(!Z.c)return;const g=S.games.find(x=>x.id===Z.c.gid);if(!g)return;R.id=g.id;R.ply=Z.c.ply;R.v=null;R.t=null;show("review")};
 
 // ---------- Setup ----------
