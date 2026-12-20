@@ -17,7 +17,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const KEY="schachcoach2";
 const DEEP=18; // Tiefe für die Nachrechnung von Fehlern und Patzern
 function load(){try{const r=localStorage.getItem(KEY);if(r)return Object.assign(def(),JSON.parse(r))}catch(e){}return def()}
-function def(){return{user:"",per:5,depth:12,lastSync:0,games:[],queue:[],cards:[],days:{},level:3,seen:{},newDay:15,sound:true,bIdx:0}}
+function def(){return{user:"",per:5,depth:12,lastSync:0,games:[],queue:[],cards:[],days:{},level:3,seen:{},newDay:15,sound:true,bIdx:0,ai:{on:false,key:"",model:"claude-opus-5-5",log:[]},aiCache:{}}}
 const S=load();
 function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){if(S.games.length>50){S.games.splice(0,20);save()}}}
 function day(){const t=today();return S.days[t]||(S.days[t]={g:0,r:0,rev:0})}
@@ -28,11 +28,12 @@ class Engine{constructor(){this.q=[];this.cur=null;this.last={};this.ok=false;
  try{this.w=new Worker("engine/stockfish-19-lite-single.js");this.w.onmessage=e=>this.line(String(e.data));this.w.onerror=()=>banner("Stockfish konnte nicht starten.");
   this.ready=new Promise(r=>this._r=r);["uci","setoption name Hash value 16","isready"].forEach(s=>this.w.postMessage(s))}catch(e){banner("Stockfish konnte nicht starten.")}}
  line(l){if(l==="readyok"&&this._r){this._r();this._r=null;this.ok=true;return}const c=this.cur;if(!c)return;
-  if(l.startsWith("info")&&l.includes(" score ")){const m=l.match(/score (cp|mate) (-?\d+)/);if(m){const pv=l.match(/ pv (.+)$/);this.last=m[1]==="cp"?{cp:+m[2],mate:null}:{cp:0,mate:+m[2]};if(pv)this.last.pv=pv[1].trim().split(/\s+/)}}
-  else if(l.startsWith("bestmove")){const r=Object.assign({},this.last,{best:l.split(" ")[1]});this.cur=null;c.res(r);this.next()}}
+  if(l.startsWith("info")&&l.includes(" score ")){const m=l.match(/score (cp|mate) (-?\d+)/);if(m){const pv=l.match(/ pv (.+)$/),k=+((l.match(/ multipv (\d+)/)||[])[1]||1);
+   const x=m[1]==="cp"?{cp:+m[2],mate:null}:{cp:0,mate:+m[2]};if(pv)x.pv=pv[1].trim().split(/\s+/);this.lines[k-1]=x;if(k===1)this.last=x}}
+  else if(l.startsWith("bestmove")){const r=Object.assign({},this.last,{best:l.split(" ")[1],lines:this.lines.filter(Boolean)});this.cur=null;c.res(r);this.next()}}
  eval(fen,o={}){return new Promise(res=>{const j={fen,o,res};o.prio?this.q.unshift(j):this.q.push(j);if(!this.cur)this.next()})}
- async next(){const j=this.q.shift();if(!j)return;this.cur=j;this.last={cp:0,mate:null};await this.ready;
-  this.w.postMessage("setoption name Skill Level value "+(j.o.skill??20));this.w.postMessage("position fen "+j.fen);this.w.postMessage("go depth "+(j.o.depth||12))}}
+ async next(){const j=this.q.shift();if(!j)return;this.cur=j;this.last={cp:0,mate:null};this.lines=[];await this.ready;
+  this.w.postMessage("setoption name Skill Level value "+(j.o.skill??20));this.w.postMessage("setoption name MultiPV value "+(j.o.multi||1));this.w.postMessage("position fen "+j.fen);this.w.postMessage("go depth "+(j.o.depth||12))}}
 const E=new Engine();
 
 // ---------- Brett ----------
@@ -40,7 +41,7 @@ function drawBoard(id,g,orient,o){const el=$("#"+id);el.innerHTML="";const F="ab
  if(g.in_check())for(let r=1;r<=8;r++)for(const f of F){const p=g.get(f+r);if(p&&p.type==="k"&&p.color===g.turn())kchk=f+r}
  for(let r=0;r<8;r++)for(let c=0;c<8;c++){const sq=orient==="w"?F[c]+(8-r):F[7-c]+(r+1);const d=document.createElement("div");
   d.className="sq "+((F.indexOf(sq[0])+ +sq[1])%2?"l":"d");d.dataset.sq=sq;
-  if(o.last&&(o.last.from===sq||o.last.to===sq))d.classList.add("last");if(o.sel===sq)d.classList.add("sel");if(kchk===sq)d.classList.add("chk");if(o.hl===sq)d.classList.add("hint");
+  if(o.last&&(o.last.from===sq||o.last.to===sq))d.classList.add("last");if(o.sel===sq)d.classList.add("sel");if(kchk===sq)d.classList.add("chk");if(o.hl===sq)d.classList.add("hint");if(o.marks)for(const mk of o.marks)if(mk.sq===sq)d.classList.add("mk",mk.c);
   const p=g.get(sq);if(o.tg&&o.tg.includes(sq)){d.classList.add("tgt");if(p)d.classList.add("cap")}
   if(p){const s=document.createElement("span");s.className="pc "+p.color;s.textContent=PCH[p.type]+"\uFE0E";d.appendChild(s)}
   if(c===0){const e=document.createElement("span");e.className="coord r";e.textContent=sq[1];d.appendChild(e)}
@@ -191,31 +192,6 @@ function between(a,b,s){const X=q=>"abcdefgh".indexOf(q[0]),Y=q=>+q[1],dx=Math.s
  if(!(X(a)===X(b)||Y(a)===Y(b)||Math.abs(X(b)-X(a))===Math.abs(Y(b)-Y(a))))return false;for(let x=X(a)+dx,y=Y(a)+dy;x!==X(b)||y!==Y(b);x+=dx,y+=dy)if(x===X(s)&&y===Y(s))return true;return false}
 const DEINN={p:"Dein Bauer",n:"Dein Springer",b:"Dein Läufer",r:"Dein Turm",q:"Deine Dame"};
 const dein=p=>p==="q"?"deine Dame":"dein"+(p==="p"?"en Bauern":p==="n"?"en Springer":p==="b"?"en Läufer":"en Turm");
-// bad: was nach deinem Zug passiert, good: was der beste Zug leistet
-function explainMove(fen,playedSan,bestSan,bestLine,afterLine){const me=fen.split(" ")[1],op=me==="w"?"b":"w",bad=[],good=[];
- const g0=new Chess(fen),pm=g0.move(playedSan,{sloppy:true}),fenP=pm&&g0.fen();if(pm)g0.undo();const bm=g0.move(bestSan,{sloppy:true}),fenB=bm&&g0.fen();
- if(!pm||!bm)return{bad,good};
- // 1. Folge deines Zugs
- const L=lineLoss(fenP,afterLine,me),first=sanList(afterLine)[0];
- if(L.mate)bad.push(`Nach ${pm.san} kann der Gegner Matt setzen: ${L.seq}.`);
- else if(L.net>=1)bad.push(`Nach ${pm.san} verlierst du ${L.net>=9?"die Dame":L.net>=5?"einen Turm":L.net>=3?"eine Figur":L.net===1?"einen Bauern":"zwei Bauern"}: ${L.seq}.`);
- else if(first){const c=new Chess(fenP),r=c.move(first,{sloppy:true});if(r){const fR=c.fen(),h=hanging(fR,op).find(x=>!hanging(fenP,op).some(y=>y.sq===x.sq)),mt=mateThreat(fR,op);
-  bad.push(mt?`Der Gegner antwortet mit ${r.san} und droht ${mt} mit Matt.`:h?`Der Gegner antwortet mit ${r.san} und greift ${dein(h.p)} auf ${h.sq} an.`:r.captured&&VAL[r.captured]>=3?`Der Gegner antwortet mit ${r.san} und tauscht ab – danach ist seine Stellung angenehmer.`:r.san.includes("+")?`Der Gegner antwortet mit ${r.san} und gibt Schach.`:`Der Gegner antwortet mit ${r.san} und bekommt das bessere Spiel.`)}}
- // 2. Was drohte vorher – verhindert der beste Zug das?
- const thr=mateThreat(fen,op);if(thr&&!mateThreat(fenB,op))good.push(`Der Gegner drohte ${thr} mit Matt – ${bm.san} verhindert das.`);
- const hb=hanging(fenB,op,true);if(!bm.san.includes("+")&&!good.length)for(const h of hanging(fen,op,true)){const safe=h.sq===bm.from?!hb.some(x=>x.sq===bm.to):!hb.some(x=>x.sq===h.sq);
-  if(safe){good.push(`${DEINN[h.p]} auf ${h.sq} war angegriffen – ${bm.san} ${h.sq===bm.from?(h.p==="q"?"bringt sie":"bringt ihn")+" in Sicherheit":between(h.m.from,h.sq,bm.to)?"stellt sich dazwischen":(h.p==="q"?"deckt sie":"deckt ihn")}.`);break}}
- // 3. Was der beste Zug selbst tut
- if(bm.flags.includes("k")||bm.flags.includes("q"))good.push(`${bm.san} bringt deinen König in Sicherheit und den Turm ins Spiel.`);
- else if(bm.captured)good.push(`${bm.san} schlägt ${ART[bm.captured]}${bm.san.includes("+")?" mit Schach":""}.`);
- else if(bm.san.includes("+"))good.push(`${bm.san} gibt Schach – der Gegner muss zuerst darauf reagieren.`);
- const nw=hanging(fenB,me).filter(x=>!hanging(fen,me).some(y=>y.sq===x.sq))[0],mt2=mateThreat(fenB,me);
- if(mt2&&!mateThreat(fen,me))good.push(`${bm.san} droht ${mt2} mit Matt.`);else if(nw)good.push(`${bm.san} greift ${ART[nw.p]} auf ${nw.sq} an.`);
- const LB=lineLoss(fenB,sanList(bestLine).slice(1).join(" "),op);
- if(LB.mate)good.push(`Das führt zum Matt: ${bm.san} ${LB.seq}.`);else if(LB.net>=2)good.push(`So gewinnst du Material: ${bm.san} ${LB.seq}.`);
- const mn=+fen.split(" ")[5]||1;if(!good.length&&"nb".includes(bm.piece)&&bm.from[1]===(me==="w"?"1":"8")&&mn<=15)good.push(`${bm.san} bringt eine weitere Figur ins Spiel.`);
- if(!good.length&&bestLine)good.push(`Mit ${bm.san} bleibt deine Stellung stabil. Die Engine rechnet weiter: ${sanList(bestLine).slice(0,5).join(" ")}.`);
- return{bad,good}}
 const resLbl=g=>g.res===1?["S","win"]:g.res===0?["N","loss"]:g.res===.5?["R","draw"]:["–",""];
 function wdl(gs){const w=gs.filter(g=>g.res===1).length,d=gs.filter(g=>g.res===.5).length,l=gs.filter(g=>g.res===0).length;
  return[w&&`${w} ${w===1?"Sieg":"Siege"}`,d&&`${d} Remis`,l&&`${l} ${l===1?"Niederlage":"Niederlagen"}`].filter(Boolean).join(", ")||"noch keine Ergebnisse"}
@@ -269,9 +245,9 @@ function simStart(vars,i,auto){clearInterval(SIM.t);const v=vars[i],c=new Chess(
  if(auto)SIM.t=setInterval(()=>{if($("#sheet").hidden)return clearInterval(SIM.t);if(SIM.k<SIM.mv.length)SIM.k++;else if(++SIM.pause>2){SIM.k=0;SIM.pause=0}simDraw()},1100)}
 function simDraw(){const s=SIM,v=s.vars[s.i],k=s.k,nx=s.mv[k];
  const arrows=k===0&&v.arrows?v.arrows:nx&&!s.auto?[{from:nx.from,to:nx.to,c:v.color||GREEN}]:[];
- drawBoard("sboard",new Chess(s.fens[k]),v.orient||"w",{snd:false,last:k>0?{from:s.mv[k-1].from,to:s.mv[k-1].to}:null,arrows:arrows.filter(Boolean)});
+ drawBoard("sboard",new Chess(s.fens[k]),v.orient||"w",{snd:false,marks:k===0?v.marks:null,last:k>0?{from:s.mv[k-1].from,to:s.mv[k-1].to}:null,arrows:arrows.filter(Boolean)});
  const st=v.fen.split(" ");let num=+st[5]||1,w=st[1]==="w";
- $("#sseq").innerHTML=s.mv.map((m,i)=>{const lbl=w?`${num}. ${m.san}`:i===0?`${num}… ${m.san}`:m.san;if(!w)num++;w=!w;return`<span class="${i<k?"done":i===k&&!s.auto?"nx":""}">${lbl}</span>`}).join("");
+ $("#sseq").innerHTML=s.mv.map((m,i)=>{const lbl=fig(w?`${num}. ${m.san}`:i===0?`${num}… ${m.san}`:m.san);if(!w)num++;w=!w;return`<span class="${i<k?"done":i===k&&!s.auto?"nx":""}">${lbl}</span>`}).join("");
  $("#snote").textContent=v.note||""}
 // Beispiel eines Fehlerbilds: Gespielt (mit Folge) / Besser
 function openExample(g,ply,m){const F=fensC(g),fen=F.f[ply],played=F.mv[ply],bestS=uciSan(fen,g.best[ply]);
@@ -400,11 +376,11 @@ function renderReview(){renderList();
  R.ply=Math.max(0,Math.min(RC.f.length-1,R.ply));const p=R.ply;const fen=RC.f[p];const nextMv=RC.mv[p];
  $("#rtitle").textContent=`${g.white}${g.wElo?" ("+g.wElo+")":""} – ${g.black}${g.bElo?" ("+g.bElo+")":""}`;
  const mist=[];g.cls.forEach((c,k)=>{if(c>=2&&RC.mv[k].color===g.me)mist.push(k)});
- $("#rmist").innerHTML=mist.length?mist.map(k=>`<button data-k="${k}"${k===p&&!R.v?' class="on"':""}>${Math.floor(k/2)+1}${k%2?"…":"."} ${RC.mv[k].san}${MARK[g.cls[k]]}</button>`).join(""):'<p class="muted">Keine Fehler oder Patzer – stark.</p>';
+ $("#rmist").innerHTML=mist.length?fig(mist.map(k=>`<button data-k="${k}"${k===p&&!R.v?' class="on"':""}>${Math.floor(k/2)+1}${k%2?"…":"."} ${RC.mv[k].san}${MARK[g.cls[k]]}</button>`).join("")):'<p class="muted">Keine Fehler oder Patzer – stark.</p>';
  $("#rmist").querySelectorAll("button").forEach(b=>b.onclick=()=>{R.ply=+b.dataset.k;R.v=null;R.t=null;renderReview()});
  $("#rpgn").textContent=R.pgn?"PGN ausblenden":"PGN";$("#rmoves").hidden=!R.pgn;
  if(R.pgn){let mh="";for(let i=0;i<RC.mv.length;i+=2){mh+=`<b>${i/2+1}.</b>`;for(const k of[i,i+1])mh+=RC.mv[k]?`<span data-k="${k+1}" class="c${g.cls[k]} ${p===k+1&&!R.v?"cur":""}">${RC.mv[k].san}${MARK[g.cls[k]]}</span>`:"<span></span>"}
-  $("#rmoves").innerHTML=mh;$("#rmoves").querySelectorAll("span[data-k]").forEach(x=>x.onclick=()=>{R.ply=+x.dataset.k;R.v=null;R.t=null;renderReview()});
+  $("#rmoves").innerHTML=fig(mh);$("#rmoves").querySelectorAll("span[data-k]").forEach(x=>x.onclick=()=>{R.ply=+x.dataset.k;R.v=null;R.t=null;renderReview()});
   const cur=$("#rmoves .cur"),box=$("#rmoves");if(cur)box.scrollTop=Math.max(0,cur.offsetTop-box.offsetTop-60)}
  drawGraph(g,p);
  if(R.v){const v=R.v;v.k=Math.max(0,Math.min(v.mv.length,v.k));const k=v.k,nx=v.mv[k];
@@ -416,7 +392,7 @@ function renderReview(){renderList();
  if(R.t){const t=R.t,tg=t.sel?t.g.moves({square:t.sel,verbose:true}).map(m=>m.to):null;
   drawBoard("rboard",t.g,g.me,{sel:t.sel,tg,last:t.last,arrows:t.arrow?[t.arrow]:[],onClick:t.done?null:rSq});
   $("#rply").textContent="Selbst versuchen";$("#rinfo").className="fb "+t.cls;
-  $("#rinfo").innerHTML=`<b>Selbst versuchen</b>\n${esc(t.msg)}<div class="row">${t.done?"":'<button class="btn" id="rtsol">Lösung zeigen</button>'}<button class="btn" id="rtback">Zurück zur Partie</button></div>`;
+  $("#rinfo").innerHTML=`<b>Selbst versuchen</b>\n${fig(esc(t.msg))}<div class="row">${t.done?"":'<button class="btn" id="rtsol">Lösung zeigen</button>'}<button class="btn" id="rtback">Zurück zur Partie</button></div>`;
   if($("#rtsol"))$("#rtsol").onclick=()=>{t.done=true;t.cls="bad";t.g=new Chess(t.fen);t.last=null;t.arrow=uciArrow(g.best[t.p],GREEN);t.msg=`Der beste Zug ist ${uciSan(t.fen,g.best[t.p])} (grüner Pfeil).`;renderReview()};
   $("#rtback").onclick=()=>{R.t=null;renderReview()};return}
  // Eigener Fehler: Lösung erst nach «Selbst versuchen» oder «Auflösen» zeigen
@@ -428,15 +404,14 @@ function renderReview(){renderList();
  let info=`Deine Partie: ${accTag(g.acc)}  Gegner: ${accTag(g.accOpp)}\nFehlerbilder: ${esc(motTxt)}`;
  if(nextMv){const c=g.cls[p],mover=nextMv.color;const wb=mover==="w"?g.W[p]:100-g.W[p],wa=mover==="w"?g.W[p+1]:100-g.W[p+1];
   if(c>0){let bs="";try{const t=new Chess(fen);const bm=t.move({from:g.best[p].slice(0,2),to:g.best[p].slice(2,4),promotion:g.best[p][4]||"q"});bs=bm?bm.san:""}catch(e){}
-   info=`<b>${["","Ungenauigkeit","Fehler","Patzer"][c]}: ${nextMv.san}</b>\n${c>=2?esc(mistakeSentence(g,p,RC.f,nextMv))+(()=>{const ex=explainMove(fen,nextMv.san,bs,g.pv&&g.pv[p],g.pv&&g.pv[p+1]);return ex.good.length?"\n"+ex.good.map(esc).join("\n"):""})():`Etwas besser war ${bs}.`}\n<span class="muted">Stellung: ${standWord(wb)} → ${standWord(wa)}. Grüner Pfeil: ${bs}.</span>`;
+   info=`<b>${["","Ungenauigkeit","Fehler","Patzer"][c]}: ${nextMv.san}</b>\n${c>=2?esc(mistakeSentence(g,p,RC.f,nextMv)):`Etwas besser war ${bs}.`}\n<span class="muted">Stellung: ${standWord(wb)} → ${standWord(wa)}. Grüner Pfeil: ${bs}.</span>`;
    const b1=g.pv&&g.pv[p],b2=g.pv&&g.pv[p+1];
-   if(b1||b2)info+=`<div class="row">${b1?'<button class="btn" id="rvbest">'+IC.play+'Beste Fortsetzung</button>':""}${b2?`<button class="btn" id="rvthreat">${IC.play}Was nach ${nextMv.san} droht</button>`:""}</div>`;
+   if(bs)info+=`<div class="row"><button class="btn" id="rvwhy">${IC.play}Warum? Schritt für Schritt</button></div>`;
    if(hide)info=`<b>${["","Ungenauigkeit","Fehler","Patzer"][c]}: ${nextMv.san}</b>\nHier gab es einen deutlich besseren Zug. Findest du ihn?<div class="row"><button class="btn pri" id="rvtry">Selbst versuchen</button><button class="btn" id="rvshow">Auflösen</button></div>`}
   else info+=`\nGrau: gespielter Zug${g.best[p]&&g.best[p].slice(0,4)!==nextMv.from+nextMv.to?", grün: Engine-Zug":""}.`}
- $("#rinfo").className="fb"+(nextMv&&g.cls[p]>=2?" bad":nextMv&&g.cls[p]===1?" warn":"");$("#rinfo").innerHTML=info;
+ $("#rinfo").className="fb"+(nextMv&&g.cls[p]>=2?" bad":nextMv&&g.cls[p]===1?" warn":"");$("#rinfo").innerHTML=fig(info);
  if($("#rvtry"))$("#rvtry").onclick=startTry;if($("#rvshow"))$("#rvshow").onclick=()=>{R.rev[g.id+"#"+p]=1;renderReview()};
- if($("#rvbest"))$("#rvbest").onclick=()=>startVar(fen,g.pv[p],"best");
- if($("#rvthreat"))$("#rvthreat").onclick=()=>startVar(RC.f[p+1],g.pv[p+1],"threat",nextMv.san)}
+ if($("#rvwhy"))$("#rvwhy").onclick=()=>{const mover=nextMv.color;openStory({fen,played:nextMv.san,best:uciSan(fen,g.best[p]),bestLine:g.pv&&g.pv[p],afterLine:g.pv&&g.pv[p+1],wb:mover==="w"?g.W[p]:100-g.W[p],orient:g.me})};}
 // «Selbst versuchen»: die eigene Fehlerstellung lösen, zwei Versuche
 function startTry(){const p=R.ply;R.rev[R.id+"#"+p]=1;R.v=null;R.t={p,fen:RC.f[p],g:new Chess(RC.f[p]),sel:null,tries:0,last:null,done:false,arrow:null,cls:"",msg:`Du hast hier ${RC.mv[p].san} gespielt. Finde einen besseren Zug.`};renderReview()}
 function rSq(sq){const t=R.t;if(!t||t.done||t.busy)return;if(t.sel){const m=pickMove(t.g,t.sel,sq);if(m){t.sel=null;rTry(m);return}}
@@ -469,8 +444,8 @@ function renderPlay(){const running=P&&!P.over;$("#psetup").hidden=running;$("#p
  drawBoard("pboard",P.g,P.me,{last:P.last,sel:P.sel,tg,onClick:P.over?null:pSq,arrows:P.arrow?[P.arrow]:[]});
  $("#pstatus").textContent=P.over?P.overText:P.pause?"Zurücknehmen?":P.busy?(P.g.turn()===P.me?"Prüfe deinen Zug …":"Stockfish denkt …"):(P.g.turn()===P.me?"Du bist am Zug":"Stockfish am Zug");
  $("#pmat").innerHTML=matHTML(P.g.fen(),P.me);$("#phint").disabled=!my;$("#pundo").disabled=P.busy||!P.g.history().length||(P.me==="b"&&P.g.history().length<2);
- const h=P.g.history();$("#pmoves").hidden=!h.length;let mh="";for(let i=0;i<h.length;i+=2)mh+=`<b>${i/2+1}.</b><span class="c${P.cls[i]||0}">${h[i]}</span><span class="c${P.cls[i+1]||0}">${h[i+1]||""}</span>`;$("#pmoves").innerHTML=mh;$("#pmoves").scrollTop=1e6}
-function pfb(cls,html){$("#pfb").className="fb "+cls;$("#pfb").innerHTML=html}
+ const h=P.g.history();$("#pmoves").hidden=!h.length;let mh="";for(let i=0;i<h.length;i+=2)mh+=`<b>${i/2+1}.</b><span class="c${P.cls[i]||0}">${h[i]}</span><span class="c${P.cls[i+1]||0}">${h[i+1]||""}</span>`;$("#pmoves").innerHTML=fig(mh);$("#pmoves").scrollTop=1e6}
+function pfb(cls,html){$("#pfb").className="fb "+cls;$("#pfb").innerHTML=fig(html)}
 async function pNew(){let c=$("#pcolor").value;if(c==="r")c=Math.random()<.5?"w":"b";S.level=+$("#plevel").value;save();closeSheet();
  P={g:new Chess(),me:c,lv:S.level,sel:null,busy:false,over:false,last:null,cls:[],pre:null,arrow:null,pause:null,hints:0,undos:0};
  pfb("",`Du spielst ${c==="w"?"Weiss":"Schwarz"} gegen Stockfish (${LVN[P.lv]}). ${$("#pinstant").checked?"Der Trainer sagt dir nach jedem Zug, wie gut er war.":"Viel Spass!"}`);
@@ -537,7 +512,7 @@ const BASIC=[["6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1","Rd8#","Grundreihenmatt: D
 let Z={c:null},ZM="due",ZS=0;
 const oppOf=c=>{const g=S.games.find(x=>x.id===c.gid);return g?(g.me==="w"?g.black:g.white):null};
 function zButtons(){const c=Z.c;$("#zhint").hidden=$("#zsol").hidden=!c||Z.done;$("#znext").hidden=!c;$("#znext").textContent=Z.done?"Weiter":"Überspringen";$("#znext").classList.toggle("pri",!!Z.done);
- $("#zgame").hidden=!c||!!c.basic||!Z.done;$("#zvar").hidden=!c||!!c.basic||!Z.done||!S.games.some(x=>x.id===c.gid);$("#zahead").hidden=!!c||!aheadCards().length;$("#zbasic").hidden=!!c}
+ $("#zgame").hidden=!c||!!c.basic||!Z.done;$("#zvar").hidden=!c||!!c.basic||!Z.done;$("#zahead").hidden=!!c||!aheadCards().length;$("#zbasic").hidden=!!c}
 function nextCard(){let d=dueCards(),mode="due";if(!d.length&&ZM==="ahead"){d=aheadCards();mode="ahead"}
  if(!d.length&&ZM==="basic"){const i=(S.bIdx||0)%BASIC.length,[fen,best,name]=BASIC[i];d=[{fen,best,motif:name,basic:true,wb:100,i}];mode="basic"}
  Z={c:d[0]||null,g:null,done:false,sel:null,arrow:null,last:null,tries:0,hint:0,hl:null,mode};zButtons();
@@ -549,7 +524,7 @@ function nextCard(){let d=dueCards(),mode="due";if(!d.length&&ZM==="ahead"){d=ah
  Z.g=new Chess(Z.c.fen);const side=Z.g.turn()==="w"?"Weiss":"Schwarz",opp=Z.c.basic?null:oppOf(Z.c);
  $("#zstatus").textContent=mode==="basic"?`Matt in 1 · ${side} am Zug`:`${side} am Zug`;
  $("#zprog").textContent=[mode==="basic"?`Grundlagen ${Z.c.i+1} von ${BASIC.length}`:mode==="ahead"?`Vorausüben · noch ${d.length}`:`Heute noch ${d.length}`,ZS>1?`${ZS} richtig in Folge`:""].filter(Boolean).join(" · ");
- $("#zfb").className="fb";$("#zfb").textContent=Z.c.basic?"Setze den König mit einem einzigen Zug matt.":`Aus deiner Partie${opp?" gegen "+opp:""}: Hier hast du ${Z.c.played} gespielt. Es gibt einen besseren Zug – findest du ihn?`;zdraw()}
+ $("#zfb").className="fb";$("#zfb").textContent=Z.c.basic?"Setze den König mit einem einzigen Zug matt.":fig(`Aus deiner Partie${opp?" gegen "+opp:""}: Hier hast du ${Z.c.played} gespielt. Es gibt einen besseren Zug – findest du ihn?`);zdraw()}
 function zdraw(){if(!Z.g)return;const tg=Z.sel?Z.g.moves({square:Z.sel,verbose:true}).map(m=>m.to):null;
  drawBoard("zboard",Z.g,new Chess(Z.c.fen).turn(),{sel:Z.sel,tg,last:Z.last,hl:Z.hl,arrows:Z.arrow?[Z.arrow]:[],onClick:Z.done?null:zSq})}
 function zSq(sq){if(!Z.c||Z.done||Z.busy)return;const me=new Chess(Z.c.fen).turn();if(Z.sel){const m=pickMove(Z.g,Z.sel,sq);if(m){Z.sel=null;zTry(m);return}}
@@ -557,12 +532,12 @@ function zSq(sq){if(!Z.c||Z.done||Z.busy)return;const me=new Chess(Z.c.fen).turn
 async function zTry(m){const z=Z;z.busy=true;z.g.move(m);z.last={from:m.from,to:m.to};z.hl=null;zdraw();let ok=m.san===z.c.best;
  if(!ok&&z.c.basic)ok=z.g.in_checkmate();else if(!ok){$("#zfb").className="fb";$("#zfb").textContent="Stockfish prüft …";ok=await moveOk(z.c.fen,m,null,z.c.wb)}
  if(Z!==z)return;
- if(!ok&&z.tries===0){z.tries++;snd("bad");flash("zboard","flash-bad");$("#zfb").className="fb warn";$("#zfb").textContent=`${m.san} ist es nicht. Versuch es noch einmal${z.hint?"":" – oder nimm einen Tipp"}.`;
+ if(!ok&&z.tries===0){z.tries++;snd("bad");flash("zboard","flash-bad");$("#zfb").className="fb warn";$("#zfb").textContent=fig(`${m.san}`)+` ist es nicht. Versuch es noch einmal${z.hint?"":" – oder nimm einen Tipp"}.`;
   await sleep(900);if(Z!==z)return;z.g=new Chess(z.c.fen);z.last=null;z.busy=false;zdraw();return}
  z.busy=false;grade(ok,m.san)}
 function zHint(){if(!Z.c||Z.done||Z.busy)return;const bm=new Chess(Z.c.fen).moves({verbose:true}).find(x=>x.san===Z.c.best);if(!bm)return;Z.hint++;
  if(Z.hint===1){Z.hl=bm.from;$("#zfb").className="fb";$("#zfb").textContent=`Tipp: Zieh mit der markierten Figur (${PNAME[bm.piece]}).`}
- else{Z.arrow={from:bm.from,to:bm.to,c:GREEN};$("#zfb").className="fb";$("#zfb").textContent=`Der Zug ist ${bm.san}. Spiel ihn auf dem Brett.`}zdraw()}
+ else{Z.arrow={from:bm.from,to:bm.to,c:GREEN};$("#zfb").className="fb";$("#zfb").textContent=fig(`Der Zug ist ${bm.san}. Spiel ihn auf dem Brett.`)}zdraw()}
 function grade(ok,san){const z=Z,c=z.c,good=ok&&!z.hint&&!z.tries;z.done=true;z.arrow=null;z.hl=null;const dd=day();dd.r++;
  if(c.basic)S.bIdx=(S.bIdx||0)+1;
  else{if(isNew(c))dd.nw=(dd.nw||0)+1;c.rev=(c.rev||0)+1;c.last=today();
@@ -572,20 +547,21 @@ function grade(ok,san){const z=Z,c=z.c,good=ok&&!z.hint&&!z.tries;z.done=true;z.
   if(!c.basic&&c.ivl>60)S.cards=S.cards.filter(x=>x!==c)}
  else if(ok){ZS=0;snd("ok");msg=`Gelöst${z.hint?" mit Tipp":" im zweiten Versuch"}. ${c.basic?c.motif:"Die Stellung kommt morgen noch einmal."}`}
  else{ZS=0;snd("bad");msg=`Die Lösung ist ${c.best}.`+(c.basic?" "+c.motif:"")}
- if(!c.basic){const g=S.games.find(x=>x.id===c.gid),ex=explainMove(c.fen,c.played,c.best,c.line,g&&g.pv?g.pv[c.ply+1]:null);
-  msg+=`\n\n<b>Warum?</b>\n${[...ex.bad,...ex.good].map(esc).join("\n")||"Die Engine sieht nach "+esc(c.best)+" die bessere Stellung."}${TIP[c.motif]&&good===false?`\n<span class="muted">Merksatz: ${TIP[c.motif]}</span>`:""}`}
- $("#zfb").className="fb "+(good?"good":ok?"":"bad");$("#zfb").innerHTML=c.basic?esc(msg):msg;zButtons();save();
+ if(!c.basic)msg+=`\n\n<b>Warum?</b>\n<span id="zwhy" class="muted">Ich schaue mir die Stellung an …</span>`;
+ $("#zfb").className="fb "+(good?"good":ok?"":"bad");$("#zfb").innerHTML=fig(c.basic?esc(msg):msg);zButtons();save();
+ if(!c.basic)(async()=>{const f=storyFacts(c);await sleep(1600);if(Z!==z)return;const st=await buildStory(f);if(Z!==z||!$("#zwhy"))return;
+  $("#zwhy").outerHTML=esc(fig(st?st.short||st.steps[st.steps.length-2].note.split("\n")[0]:"Die Engine sieht danach die bessere Stellung."))+((st&&st.ideas[0]&&IDEAS[st.ideas[0]])||(!ok&&TIP[c.motif])?`\n<span class="muted">Merksatz${st&&st.ideas[0]?" ("+st.ideas[0]+")":""}: ${st&&st.ideas[0]&&IDEAS[st.ideas[0]]||TIP[c.motif]}</span>`:"")})();
  // Lösung bzw. Fortsetzung am Brett zeigen
  const show1=async()=>{const g=new Chess(c.fen),bm=g.move(c.best,{sloppy:true});if(!ok&&bm){await sleep(500);if(Z!==z)return;z.g=g;z.last={from:bm.from,to:bm.to};zdraw()}
   for(const x of sanList(c.line).slice(1,3)){await sleep(800);if(Z!==z)return;const m=z.g.move(x,{sloppy:true});if(!m)break;z.last={from:m.from,to:m.to};zdraw()}};
  zdraw();show1()}
 $("#zsol").onclick=()=>{if(Z.c&&!Z.done&&!Z.busy)grade(false,"")};$("#zhint").onclick=zHint;$("#znext").onclick=()=>{if(Z.c&&!Z.done){ZS=0;if(Z.c.basic)S.bIdx=(S.bIdx||0)+1}nextCard()};
 $("#zahead").onclick=()=>{ZM="ahead";nextCard()};$("#zbasic").onclick=()=>{ZM="basic";nextCard()};
-$("#zvar").onclick=()=>{const c=Z.c,g=c&&S.games.find(x=>x.id===c.gid);if(g)openExample(g,c.ply,"Beide Züge im Vergleich")};
+$("#zvar").onclick=()=>{if(Z.c&&!Z.c.basic)openStory(storyFacts(Z.c))};
 $("#zgame").onclick=()=>{if(!Z.c)return;const g=S.games.find(x=>x.id===Z.c.gid);if(!g)return;R.id=g.id;R.ply=Z.c.ply;R.v=null;R.t=null;show("review")};
 
 // ---------- Setup ----------
-function renderSet(){$("#suser").value=S.user;$("#sper").value=S.per;$("#sdepth").value=S.depth;$("#snew").value=S.newDay;$("#ssound").checked=S.sound;
+function renderSet(){$("#suser").value=S.user;$("#sper").value=S.per;$("#sdepth").value=S.depth;$("#snew").value=S.newDay;$("#ssound").checked=S.sound;renderAiSet();
  let bytes=0;try{bytes=(localStorage.getItem(KEY)||"").length}catch(e){}$("#sinfo").textContent=`${S.games.length} Partien, ${S.cards.length} Puzzle-Stellungen, ${S.queue.length} in Warteschlange · ${(bytes/1024).toFixed(0)} KB lokal gespeichert`}
 $("#ssave").onclick=()=>{const u=$("#suser").value.trim();if(u!==S.user){S.user=u;S.lastSync=0}S.per=+$("#sper").value;S.depth=+$("#sdepth").value;save();syncLabel();sync(true);show("today")};
 $("#sper").onchange=()=>{S.per=+$("#sper").value;save()};$("#sdepth").onchange=()=>{S.depth=+$("#sdepth").value;save()};$("#snew").onchange=()=>{S.newDay=+$("#snew").value;save()};$("#ssound").onchange=()=>{S.sound=$("#ssound").checked;save();snd("move")};
