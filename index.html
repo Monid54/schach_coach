@@ -54,6 +54,10 @@ main{max-width:980px;margin:0 auto;padding:8px 16px 16px}
 .goal{margin-top:14px;background:var(--good-soft);color:var(--good);border-radius:12px;padding:10px 14px;font-weight:600;font-size:15px}
 .welcome h3{font:700 26px/1.2 -apple-system,"SF Pro Display",sans-serif;margin:0 0 6px;letter-spacing:-.015em}.welcome p{margin:0;font-size:16px}.welcome .btn.wide{margin-top:12px}
 .how{margin:0;padding-left:22px}.how li{margin:8px 0;font-size:15px}.how li span{display:block;color:var(--muted)}
+.sq.mk.good{box-shadow:inset 0 0 0 4px var(--good)}.sq.mk.bad{box-shadow:inset 0 0 0 4px var(--bad)}
+#snote{white-space:pre-line;font-size:15px;color:var(--text)}
+.idea{background:var(--surface);border-radius:12px;padding:10px 14px;margin:0 0 6px;box-shadow:var(--shadow)}.idea summary{font-weight:600;cursor:pointer}.idea p{margin:8px 0 0;font-size:15px}
+#aiset input{flex:none;width:100%}
 .board{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));grid-template-rows:repeat(8,minmax(0,1fr));width:100%;height:100%;border-radius:12px;overflow:hidden;user-select:none;-webkit-user-select:none;touch-action:manipulation;box-shadow:var(--shadow)}
 .arrows{position:absolute;inset:0;pointer-events:none;z-index:3}
 .sq{position:relative;display:flex;align-items:center;justify-content:center;font-size:clamp(26px,9vw,52px);line-height:1;cursor:pointer;min-width:0;min-height:0;overflow:hidden}
@@ -221,7 +225,7 @@ label.muted{display:flex;flex-direction:column;gap:4px;font-size:13px}
  <div class="panel">
   <div><div class="status" id="zstatus"></div><div class="muted" id="zprog"></div></div>
   <div class="fb" id="zfb"></div>
-  <div class="row"><button class="btn" id="zhint">Tipp</button><button class="btn" id="zsol">Lösung</button><button class="btn" id="znext">Weiter</button><button class="btn pri" id="zahead" hidden>Vorausüben</button><button class="btn" id="zbasic" hidden>Matt in 1 üben</button><button class="btn" id="zvar">Varianten ansehen</button><button class="btn" id="zgame">Partie ansehen</button></div>
+  <div class="row"><button class="btn" id="zhint">Tipp</button><button class="btn" id="zsol">Lösung</button><button class="btn" id="znext">Weiter</button><button class="btn pri" id="zahead" hidden>Vorausüben</button><button class="btn" id="zbasic" hidden>Matt in 1 üben</button><button class="btn" id="zvar">Warum? Schritt für Schritt</button><button class="btn" id="zgame">Partie ansehen</button></div>
   <p class="muted">Die Puzzles stammen aus deinen eigenen Partien. Jeder gleich starke Zug zählt als richtig. Gelöste Stellungen kommen nach einigen Tagen wieder, bis sie sitzen.</p>
  </div>
 </div></div>
@@ -241,6 +245,15 @@ label.muted{display:flex;flex-direction:column;gap:4px;font-size:13px}
  <div class="row"><button class="btn" id="sexp">Export kopieren</button></div><textarea id="sexpt" readonly hidden></textarea>
  <h2>App</h2>
  <label class="tog"><input type="checkbox" id="ssound"> Töne beim Ziehen</label>
+ <h2>KI-Coach (Claude)</h2>
+ <label class="tog"><input type="checkbox" id="aion"> KI-Erklärungen anbieten</label>
+ <div id="aiset" class="panel" hidden>
+  <p class="muted" style="margin:0">Bei Puzzles und im Review erscheint «Coach fragen». Die Stellung und die Fakten der Engine werden an Claude geschickt, der sie wie ein Trainer erklärt. Nur auf Knopfdruck, Antworten werden gespeichert und nicht doppelt bezahlt.</p>
+  <input type="password" id="aikey" placeholder="API-Schlüssel (sk-ant-…)" autocomplete="off" autocapitalize="none" spellcheck="false">
+  <label class="muted">Modell <select id="aimodel"><option value="claude-opus-5-5">Opus 5.5 · beste Erklärungen</option><option value="claude-sonnet-5-5">Sonnet 5.5 · ausgewogen</option><option value="claude-haiku-5-5">Haiku 5.5 · am günstigsten</option></select></label>
+  <h2>Verbrauch</h2><div id="aiuse"></div>
+  <p class="muted">Läuft über die Claude API mit deinem eigenen Schlüssel aus console.anthropic.com und wird dort pro Token abgerechnet. Das Claude-Pro-Abo und seine 5-Stunden- und Wochenlimits sind davon getrennt und werden nicht belastet. Der Schlüssel bleibt nur auf diesem Gerät gespeichert.</p>
+ </div>
  <h2>Daten</h2>
  <div class="row"><button class="btn" id="sreset">Alle Daten löschen</button></div>
  <p class="muted" id="sinfo"></p>
@@ -258,5 +271,6 @@ label.muted{display:flex;flex-direction:column;gap:4px;font-size:13px}
 <script src="core.js"></script>
 <script src="openings.js"></script>
 <script src="app.js"></script>
+<script src="coach.js"></script>
 </body>
 </html>
